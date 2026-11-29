@@ -1,0 +1,61 @@
+# Arquitetura
+
+O agente coleta observações na rede autorizada e conserva estado e fila no SQLite. Envia dados por conexões HTTPS de saída para a API central. O protótipo da API será local; a etapa multi-tenant usará PostgreSQL com isolamento e auditoria antes do piloto. Dashboard e notificações consomem dados da API. O cliente dispensa portas de entrada e IP público.
+
+```mermaid
+flowchart LR
+  D[Dispositivos autorizados] --> A[Agente Python]
+  A --> S[(SQLite)]
+  A -->|HTTPS de saída no piloto| B[API central]
+  B --> P[(PostgreSQL na fase multi-tenant)]
+  B --> W[Dashboard]
+  B --> N[Alertas]
+```
+
+Uma falha ICMP indica ausência de resposta à sondagem. Após perda de comunicação com o agente, a API apresenta os dispositivos como desconhecidos e preserva a última observação. Mais tarde, falhas correlatas ao gateway serão agrupadas. Os limiares iniciais são três falhas e duas respostas consecutivas, com sondagem e heartbeat a cada 60 segundos e comunicação desatualizada após 180 segundos.
+
+## Contratos propostos
+
+A tabela descreve os campos expostos. IDs são UUIDs e horários são RFC 3339 em UTC. Campos são obrigatórios salvo indicação de opcional ou anulável. Requisições POST usam JSON com limite de 64 KiB para eventos e 4 KiB para heartbeat. Campos desconhecidos são rejeitados nas escritas. Respostas JSON de erro seguem `{"error":{"code":"validation_error","message":"Dados inválidos"}}`. As mensagens ficam livres de tokens e detalhes internos.
+
+| Endpoint | Autenticação e entrada | Resposta de sucesso |
+|---|---|---|
+| `POST /v1/agents/heartbeat` | Bearer individual do agente. Objeto com `agent_version` (texto de 1 a 64 caracteres) | `200`, objeto com `received_at` (horário do servidor) |
+| `POST /v1/agents/events` | Bearer individual do agente. Objeto `events` com 1 a 50 itens no formato abaixo | `200`, objeto com `acknowledged_ids` (UUIDs de itens aceitos, incluindo duplicatas idênticas) |
+| `GET /v1/devices` | Sessão de usuário com permissão de leitura. Filtro opcional `site_id` | `200`, página de dispositivos no formato abaixo |
+| `GET /v1/incidents` | Sessão de usuário com permissão de leitura. Filtros opcionais `site_id` e `device_id` | `200`, página de incidentes no formato abaixo |
+| `GET /health` | Sem autenticação. Sem parâmetros | `200` com `{"status":"ok"}` se a API puder consultar sua persistência, ou `503` se indisponível |
+
+- **Evento** — `event_id`, `device_id`, `observed_at`, `type` (`status_changed`), `status` (`unknown`, `online`, `unavailable`, `degraded`).
+- **Dispositivo** — `device_id`, `site_id`, `name` (texto), `ip_address` (IPv4 ou IPv6), `status`, `last_observed_at` (anulável), `latency_ms` (número não negativo ou nulo).
+- **Incidente** — `incident_id`, `site_id`, `device_id`, `opened_at`, `closed_at` (anulável).
+
+As listas retornam `items` e `next_cursor` (texto opaco ou nulo na última página). Aceitam `limit` inteiro opcional (padrão 25, faixa 1–100) e `cursor` opcional vinculado ao escopo e aos filtros. A ordem usa `device_id` para dispositivos e `opened_at` decrescente com `incident_id` como desempate para incidentes.
+
+O servidor deriva agente, empresa e site da credencial. Nas consultas, deriva o escopo da sessão e das associações do usuário. Todos os itens do lote devem pertencer ao site vinculado ao agente. A ingestão valida e grava o lote em uma transação, com unicidade de `(tenant_id, agent_id, event_id)`. Uma repetição com o mesmo conteúdo recebe confirmação novamente. Um ID com conteúdo divergente retorna `409` e o lote não é aplicado. O agente só remove itens explicitamente confirmados e reutiliza o mesmo ID após falhas transitórias. O heartbeat usa o relógio do servidor; eventos atrasados podem compor histórico sem sobrescrever estado mais recente.
+
+| Código | Condição |
+|---|---|
+| `400 invalid_json` | JSON malformado |
+| `401 invalid_credentials` | Credencial ausente, inválida, expirada ou revogada |
+| `403 forbidden` | Usuário autenticado sem permissão para a operação |
+| `404 not_found` | Entidade referenciada inexistente ou fora do escopo |
+| `409 event_conflict` | ID de evento reutilizado com conteúdo diferente |
+| `413 payload_too_large` | Corpo excede o limite |
+| `415 unsupported_media_type` | POST sem tipo JSON |
+| `422 validation_error` | Campos, filtros, cursor ou tamanho do lote inválidos |
+| `429 rate_limited` | Limite de requisições excedido, com `Retry-After` |
+| `503 unavailable` | Dependência essencial indisponível |
+
+## Ameaças e verificação prevista
+
+| Ameaça | Controle proposto | Evidência esperada |
+|---|---|---|
+| Vazamento de token por configuração ou logs | Tokens individuais fortes e revogáveis, armazenar apenas digest no servidor, omitir credenciais de logs, TLS no piloto | Token revogado recebe 401; logs de erro sem credenciais |
+| Acesso entre empresas ou sites | Escopo derivado no servidor, restrições compostas e autorização antes das consultas e escritas | Agente ou usuário de outro escopo não lê nem grava dados |
+| Repetição ou reordenação de eventos | IDs estáveis, restrição única, confirmação transacional e proteção contra estado regressivo | Reenvio cria um único evento; evento atrasado preserva o estado recente |
+| Abuso de ingestão ou fila cheia | Limites de corpo, lote e taxa, fila local limitada com backoff e jitter e sinalização de saturação | Lotes acima do limite são rejeitados; saturação fica visível |
+| Exposição de dados de rede | Coletar apenas metadados necessários, evitar segredos e conteúdo de tráfego, limitar acesso e retenção | Relatórios e logs revisados com dados sintéticos antes do piloto |
+| Alarme em massa por perda do agente | Heartbeat independente, estado desconhecido e preservação da última observação | Desligar o agente não gera incidente de queda para cada dispositivo |
+
+Limites de taxa, política da fila cheia e detalhes de sessão serão fechados nas fases responsáveis antes de implementar os respectivos controles. A retenção inicial proposta é de 90 dias para eventos e 30 dias para métricas agregadas.
