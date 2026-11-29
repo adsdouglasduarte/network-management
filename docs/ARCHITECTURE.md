@@ -73,3 +73,9 @@ O comando `discover` verifica se a sub-rede autorizada está contida em um prefi
 ## Diagnóstico de conectividade
 
 O comando `diagnose` compara, conforme os destinos informados, ICMP ao gateway, TCP a um IP e porta de referência e resolução de um domínio pelo sistema. Cada observação tem seu próprio resultado. As hipóteses usam combinações de observações, com confiança baixa ou média. Uma falha de execução aparece como erro. A análise usa apenas os resultados daquele ciclo e não altera o cadastro ou estado persistido.
+
+## Heartbeat implementado no protótipo
+
+A API FastAPI recebe heartbeats em localhost. O operador provisiona ou revoga credenciais na CLI do backend. Cada token de 256 bits é vinculado a um UUID e armazenado apenas como digest SHA-256 no SQLite. A API autentica antes de ler o corpo, limita a leitura a 4 KiB e valida campos e tipos. O horário UTC e a versão ficam registrados no agente correspondente. A gravação verifica novamente a revogação dentro da transação. `GET /health` consulta a tabela de agentes e responde 503 se a persistência falhar. O vínculo de empresa e site está previsto para a fase multi-tenant.
+
+O emissor `agent heartbeat` roda em um processo separado do monitoramento e usa a biblioteca padrão do Python. Ele envia a versão ao endereço fixo `127.0.0.1` e valida o recibo em UTC. Erros de conexão e respostas HTTP transitórias são registrados e o envio é tentado novamente no próximo intervalo. Rejeições permanentes, como 401, encerram o emissor. Heartbeats indicam comunicação atual e as tentativas perdidas não são enfileiradas.

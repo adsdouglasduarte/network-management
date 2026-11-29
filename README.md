@@ -85,6 +85,37 @@ Acrescente `--external-ip IP --external-port PORTA` para verificar uma conexão 
 
 O JSON mostra o resultado de cada verificação em `checks` e possíveis explicações em `hypotheses`, com grau de confiança. Uma resposta do gateway confirma o caminho até ele naquele momento. Uma conexão TCP só confirma acesso à porta testada.
 
+## Rodar o heartbeat local
+
+Na raiz do projeto, instale as versões fixadas no ambiente virtual e verifique o backend:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+.venv/bin/python -m unittest discover -s backend/tests -v
+```
+
+Gere uma credencial individual e inicie o servidor. A CLI mostra o ID e o token uma vez. Guarde o token em local privado e evite compartilhar a saída do terminal. Por padrão, CLI e servidor usam `backend.sqlite3` na raiz. Para outro banco, defina `MONITOR_API_DB` com o mesmo caminho em ambos os terminais.
+
+```sh
+.venv/bin/python -m backend provision
+.venv/bin/python -m uvicorn backend.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Em outro terminal Bash, cole o token no prompt. O valor fica fora do histórico e dos argumentos do processo.
+
+```sh
+curl -sS http://127.0.0.1:8000/health
+read -rs -p 'Token do agente: ' monitor_agent_token
+printf '\n'
+MONITOR_AGENT_TOKEN="$monitor_agent_token" python3 -m agent heartbeat --once
+unset monitor_agent_token
+```
+
+O agente imprime o `received_at` em UTC ao receber a confirmação. Para envio contínuo, execute o mesmo comando sem `--once` antes de limpar a variável. O intervalo padrão é 60 s. Use `--port` se o Uvicorn estiver em outra porta de localhost. O emissor pode rodar em um terminal separado de `agent run` e retoma o envio no próximo ciclo após falhas transitórias.
+
+Para revogar, execute `.venv/bin/python -m backend revoke ID_DO_AGENTE` com o ID emitido no cadastro. Quando a API responde 401, o emissor registra a rejeição e encerra com código 1. O banco local do monitoramento continua independente do heartbeat.
+
 ## Documentação
 
 - [Arquitetura, contratos e ameaças](docs/ARCHITECTURE.md)

@@ -30,11 +30,10 @@ Registrar separadamente o relato de incidentes, as estimativas de impacto e a di
 
 - A CLI executa ICMP ou TCP para dispositivos informados por ID. O modo contínuo repete ciclos e o modo `--once` facilita diagnóstico.
 - Os sete testes automatizados passaram. Em loopback com permissão local, ICMP respondeu e TCP retornou sucesso com uma porta aberta e falha após o fechamento da porta. O sandbox padrão bloqueou a abertura de sockets.
-- O ensaio com três dispositivos físicos próprios e as medições de recursos seguem pendentes.
-
-## Próximo incremento
-
-Validar a Fase 1 em três dispositivos próprios, usando IPs e portas previamente autorizados. Registrar tempo de ciclo, uso de recursos, falso positivo por ICMP filtrado e evidência de recuperação.
+- Ensaio curto com o roteador e dois dispositivos da rede própria. Foram três ciclos ICMP em intervalos de 5 s, com nove respostas ao todo. Os três chegaram a `online` no segundo ciclo e permaneceram nesse estado ao reabrir o SQLite.
+- O processo do ensaio usou 0,13 s de CPU em 13,01 s de execução e atingiu 16.640 KiB de memória residente. Os números são de uma única execução curta com três alvos.
+- Em um ensaio separado, um serviço TCP temporário em loopback confirmou a transição para `unavailable` na terceira falha e a recuperação na segunda resposta. O estado `online` permaneceu no SQLite após encerrar o agente.
+- Permanecem pendentes as medições com 10 e 50 dispositivos e a reprodução controlada de ICMP filtrado em equipamento físico.
 
 ## Fase 2 — Primeiro incremento de descoberta
 
@@ -45,5 +44,20 @@ Validar a Fase 1 em três dispositivos próprios, usando IPs e portas previament
 ## Fase 2 — Diagnóstico de conectividade
 
 - Diagnóstico pontual implementado com evidências por verificação e hipóteses com confiança explícita.
-- Doze testes automatizados passaram. O gateway respondeu à verificação real por ICMP. TCP externo e resolução de domínio foram exercitados com simulações.
-- Faltam o ensaio contínuo com três aparelhos próprios e a verificação integrada com destino TCP e domínio autorizados.
+- Doze testes automatizados passaram. O gateway respondeu à verificação real por ICMP. TCP externo e resolução de domínio também passaram no teste integrado autorizado com google.com.br, youtube.com.br, netflix.com e cloudflare.com. O teste abriu uma conexão TCP na porta 443 por domínio e verificou a resolução pelo sistema.
+- O ensaio curto pendente com três aparelhos foi executado e está registrado na Fase 1.
+
+## Fase 3 — Primeiro incremento
+
+- API FastAPI em localhost com `POST /v1/agents/heartbeat`, `GET /health`, provisionamento e revogação individuais. O SQLite guarda o digest do token, a versão do agente e o horário UTC recebido.
+- Quatro testes automatizados do backend e doze testes do agente passaram. O ensaio HTTP com Uvicorn confirmou 200 para a credencial válida e 401 para credenciais ausentes, inválidas e revogadas. A revogação ocorreu com o servidor em execução.
+- Dependências instaladas apenas em `.venv` e versões fixadas no arquivo de requisitos. O teste usou um banco temporário e credenciais descartáveis.
+
+## Fase 3 — Emissor de heartbeat
+
+- O agente envia heartbeats manualmente com `--once` ou continuamente, com intervalo padrão de 60 s e token fora do código.
+- Dezesseis testes do agente e quatro do backend passaram. No ensaio em localhost, o emissor registrou a API indisponível, enviou dois heartbeats periódicos quando a API subiu, confirmou o modo `--once` e encerrou ao receber 401 após a revogação.
+
+## Próximo incremento
+
+Implementar a fila SQLite e a ingestão idempotente de eventos. Validar interrupção da API, coleta offline e reconexão sem duplicatas.

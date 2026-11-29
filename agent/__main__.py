@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from .diagnosis import diagnose
 from .discovery import discover
+from .heartbeat import heartbeat_loop
 from .monitor import monitor
 from .storage import add_device, list_devices, open_database, save_observation
 
@@ -81,9 +83,21 @@ def main() -> None:
     diagnosis.add_argument("--external-port", type=tcp_port, help="porta TCP do destino externo")
     diagnosis.add_argument("--dns-name", type=host_name, help="domínio autorizado para consulta")
     diagnosis.add_argument("--timeout", type=seconds, default=2, help="timeout em segundos")
+    heartbeat = commands.add_parser("heartbeat", help="enviar heartbeat à API local")
+    heartbeat.add_argument("--port", type=tcp_port, default=8000, help="porta da API em 127.0.0.1")
+    heartbeat.add_argument("--timeout", type=seconds, default=2, help="timeout de socket em segundos")
+    heartbeat.add_argument("--interval", type=seconds, default=60, help="intervalo em segundos")
+    heartbeat.add_argument("--once", action="store_true", help="tentar enviar uma única vez")
     args = parser.parse_args()
 
     try:
+        if args.command == "heartbeat":
+            if not heartbeat_loop(
+                args.port, os.environ.get("MONITOR_AGENT_TOKEN", ""),
+                args.timeout, args.interval, args.once,
+            ):
+                parser.exit(1)
+            return
         if args.command == "diagnose":
             if (args.external_ip is None) != (args.external_port is None):
                 diagnosis.error("informe --external-ip e --external-port juntos")

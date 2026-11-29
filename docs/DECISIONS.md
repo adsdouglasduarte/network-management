@@ -37,3 +37,11 @@ A leitura de endereços, rotas e vizinhos usa `ip` do pacote `iproute2` 6.1.0-1u
 ## Diagnóstico
 
 Usar IP literal no teste TCP para que o resultado não dependa da resolução de nomes. Usar `getent ahosts` para reproduzir o caminho de resolução do sistema, que pode incluir cache e fontes locais. O executável pertence ao pacote `libc-bin` 2.39-0ubuntu8.12, da glibc.
+
+## API local e dependências
+
+FastAPI 0.165.0 (MIT), Pydantic 2.14.4 (MIT) e Uvicorn 0.55.0 (BSD-3-Clause) executam o protótipo. HTTPX 0.29.0 (BSD-3-Clause) exercita a API nos testes. As versões transitivas da instalação validada com Python 3.12 estão em `backend/requirements.txt`. As licenças foram conferidas nos metadados dos pacotes instalados.
+
+O protótipo usa SQLite no servidor para persistir o cadastro e a última comunicação. Tokens aleatórios têm 256 bits de entropia e só o digest é gravado, permitindo revogação imediata. Vínculos de site e empresa, limitação por agente e TLS ficam para etapas posteriores.
+
+Executar o emissor de heartbeat em paralelo ao processo de sondagens para que uma API indisponível não atrase a coleta local. No protótipo, a conexão HTTP fica restrita ao loopback e a credencial é fornecida por variável de ambiente. O emissor registra apenas a classe do erro ou o recibo e encerra diante de uma rejeição permanente.
