@@ -45,3 +45,5 @@ FastAPI 0.165.0 (MIT), Pydantic 2.14.4 (MIT) e Uvicorn 0.55.0 (BSD-3-Clause) exe
 O protótipo usa SQLite no servidor para persistir o cadastro e a última comunicação. Tokens aleatórios têm 256 bits de entropia e só o digest é gravado, permitindo revogação imediata. Vínculos de site e empresa, limitação por agente e TLS ficam para etapas posteriores.
 
 Executar o emissor de heartbeat em paralelo ao processo de sondagens para que uma API indisponível não atrase a coleta local. No protótipo, a conexão HTTP fica restrita ao loopback e a credencial é fornecida por variável de ambiente. O emissor registra apenas a classe do erro ou o recibo e encerra diante de uma rejeição permanente.
+
+Registrar somente transições de estado na fila e manter o UUID original em cada reenvio. Ao atingir o limite da fila, preservar o estado anterior e sinalizar a interrupção da coleta, evitando uma transição sem registro. Nesta fase, o vínculo de UUIDs no backend é feito pela CLI local e impede que um agente publique eventos de dispositivo pertencente a outro.

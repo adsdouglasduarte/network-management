@@ -11,7 +11,8 @@ from .diagnosis import diagnose
 from .discovery import discover
 from .heartbeat import heartbeat_loop
 from .monitor import monitor
-from .storage import add_device, list_devices, open_database, save_observation
+from .sync import sync_events
+from .storage import add_device, list_devices, open_database, pending_count, save_observation
 
 
 def positive_integer(value: str) -> int:
@@ -88,9 +89,22 @@ def main() -> None:
     heartbeat.add_argument("--timeout", type=seconds, default=2, help="timeout de socket em segundos")
     heartbeat.add_argument("--interval", type=seconds, default=60, help="intervalo em segundos")
     heartbeat.add_argument("--once", action="store_true", help="tentar enviar uma única vez")
+    sync = commands.add_parser("sync", help="enviar os eventos pendentes à API local")
+    sync.add_argument("--port", type=tcp_port, default=8000)
+    sync.add_argument("--timeout", type=seconds, default=2)
+    sync.add_argument("--interval", type=seconds, default=60, help="espera quando a fila está vazia")
+    sync.add_argument("--once", action="store_true", help="esvaziar a fila ou sair no primeiro erro")
+    commands.add_parser("queue", help="informar quantos eventos aguardam confirmação")
     args = parser.parse_args()
 
     try:
+        if args.command == "sync":
+            if not sync_events(
+                args.db, args.port, os.environ.get("MONITOR_AGENT_TOKEN", ""),
+                args.timeout, args.interval, args.once,
+            ):
+                parser.exit(1)
+            return
         if args.command == "heartbeat":
             if not heartbeat_loop(
                 args.port, os.environ.get("MONITOR_AGENT_TOKEN", ""),
@@ -125,6 +139,8 @@ def main() -> None:
                 output = add_device(connection, args.name, str(args.ip))
             elif args.command == "list":
                 output = json.dumps(list_devices(connection), ensure_ascii=False, indent=2)
+            elif args.command == "queue":
+                output = json.dumps({"pending": pending_count(connection)})
             else:
                 output = save_observation(
                     connection,

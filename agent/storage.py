@@ -6,6 +6,9 @@ from uuid import uuid4
 
 from .status import record_result
 
+MAX_PENDING_EVENTS = 10000
+EVENT_BATCH_SIZE = 50
+
 
 @contextmanager
 def open_database(path: Path):
@@ -21,6 +24,15 @@ def open_database(path: Path):
                     status TEXT NOT NULL DEFAULT 'unknown',
                     streak INTEGER NOT NULL DEFAULT 0,
                     last_observed_at TEXT
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS pending_events (
+                    sequence INTEGER PRIMARY KEY,
+                    event_id TEXT UNIQUE NOT NULL,
+                    device_id TEXT NOT NULL,
+                    observed_at TEXT NOT NULL,
+                    status TEXT NOT NULL
                 )
             """)
             yield connection
@@ -64,8 +76,34 @@ def save_observation(
         device["status"], device["streak"], success, failure_threshold, recovery_threshold
     )
     observed_at = datetime.now(timezone.utc).isoformat()
+    if status != device["status"]:
+        if pending_count(connection) >= MAX_PENDING_EVENTS:
+            raise RuntimeError("Fila de eventos cheia. Sincronize antes de registrar uma nova transição.")
+        connection.execute(
+            "INSERT INTO pending_events (event_id, device_id, observed_at, status) VALUES (?, ?, ?, ?)",
+            (str(uuid4()), device_id, observed_at, status),
+        )
     connection.execute(
         "UPDATE devices SET status = ?, streak = ?, last_observed_at = ? WHERE id = ?",
         (status, streak, observed_at, device_id),
     )
     return status
+
+
+def pending_count(connection: sqlite3.Connection) -> int:
+    return connection.execute("SELECT COUNT(*) FROM pending_events").fetchone()[0]
+
+
+def pending_batch(connection: sqlite3.Connection) -> list[dict]:
+    rows = connection.execute("""
+        SELECT event_id, device_id, observed_at, 'status_changed' AS type, status
+        FROM pending_events ORDER BY sequence LIMIT ?
+    """, (EVENT_BATCH_SIZE,))
+    return [dict(row) for row in rows]
+
+
+def acknowledge_events(connection: sqlite3.Connection, event_ids: list[str]) -> None:
+    connection.executemany(
+        "DELETE FROM pending_events WHERE event_id = ?",
+        ((event_id,) for event_id in event_ids),
+    )

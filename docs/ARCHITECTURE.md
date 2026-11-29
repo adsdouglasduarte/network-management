@@ -79,3 +79,9 @@ O comando `diagnose` compara, conforme os destinos informados, ICMP ao gateway, 
 A API FastAPI recebe heartbeats em localhost. O operador provisiona ou revoga credenciais na CLI do backend. Cada token de 256 bits é vinculado a um UUID e armazenado apenas como digest SHA-256 no SQLite. A API autentica antes de ler o corpo, limita a leitura a 4 KiB e valida campos e tipos. O horário UTC e a versão ficam registrados no agente correspondente. A gravação verifica novamente a revogação dentro da transação. `GET /health` consulta a tabela de agentes e responde 503 se a persistência falhar. O vínculo de empresa e site está previsto para a fase multi-tenant.
 
 O emissor `agent heartbeat` roda em um processo separado do monitoramento e usa a biblioteca padrão do Python. Ele envia a versão ao endereço fixo `127.0.0.1` e valida o recibo em UTC. Erros de conexão e respostas HTTP transitórias são registrados e o envio é tentado novamente no próximo intervalo. Rejeições permanentes, como 401, encerram o emissor. Heartbeats indicam comunicação atual e as tentativas perdidas não são enfileiradas.
+
+## Fila e ingestão de eventos
+
+Cada transição local atualiza o dispositivo e enfileira o evento na mesma transação SQLite. A fila mantém até 10.000 eventos e o envio ocorre em lotes de até 50, em ordem de registro. O agente remove o lote somente quando a resposta confirma seus IDs. Falhas de conexão, HTTP 408, 429 e 5xx são retentadas no modo contínuo. A espera cresce exponencialmente, tem variação aleatória e fica limitada a 60 s.
+
+O operador vincula cada UUID de dispositivo a um agente antes da ingestão. No protótipo, a chave de deduplicação é `(agent_id, event_id)` e o servidor grava o lote em uma transação. O mesmo ID com conteúdo equivalente é confirmado novamente. Um evento fora do escopo ou com conteúdo conflitante invalida o lote inteiro. O servidor conserva o histórico recebido, e as consultas de estado atual e incidentes serão implementadas em seguida.

@@ -58,6 +58,12 @@ Registrar separadamente o relato de incidentes, as estimativas de impacto e a di
 - O agente envia heartbeats manualmente com `--once` ou continuamente, com intervalo padrão de 60 s e token fora do código.
 - Dezesseis testes do agente e quatro do backend passaram. No ensaio em localhost, o emissor registrou a API indisponível, enviou dois heartbeats periódicos quando a API subiu, confirmou o modo `--once` e encerrou ao receber 401 após a revogação.
 
+## Fase 3 — Fila e ingestão idempotente
+
+- Transições locais entram na fila SQLite e são sincronizadas pela CLI. A API autentica o agente, verifica o vínculo do dispositivo e confirma os UUIDs gravados.
+- Ensaio com a API fora do ar e reiniciada confirmou a retenção de dois eventos. Um recibo foi descartado de propósito. O reenvio esvaziou a fila e deixou somente os dois registros originais no servidor.
+- Dezoito testes do agente e seis do backend passaram. Os testes cobrem fila cheia, recibo incompleto, repetição, conflito, lote inválido e dispositivo fora do escopo.
+
 ## Próximo incremento
 
-Implementar a fila SQLite e a ingestão idempotente de eventos. Validar interrupção da API, coleta offline e reconexão sem duplicatas.
+Implementar as consultas autenticadas de dispositivos e incidentes e a política de retenção. A sincronização de snapshots segue pendente.

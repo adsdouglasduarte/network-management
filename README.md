@@ -116,6 +116,32 @@ O agente imprime o `received_at` em UTC ao receber a confirmação. Para envio c
 
 Para revogar, execute `.venv/bin/python -m backend revoke ID_DO_AGENTE` com o ID emitido no cadastro. Quando a API responde 401, o emissor registra a rejeição e encerra com código 1. O banco local do monitoramento continua independente do heartbeat.
 
+## Sincronizar mudanças de estado
+
+Cadastre um dispositivo no agente e vincule o ID retornado ao agente provisionado no backend. O comando `register-device` usa o mesmo `MONITOR_API_DB` do Uvicorn quando essa variável estiver definida. O exemplo abaixo usa um dispositivo fictício e um banco temporário do agente. Execute os dois blocos no mesmo terminal Bash.
+
+```sh
+monitor_sync_dir=$(mktemp -d)
+monitor_sync_db="$monitor_sync_dir/agent.sqlite3"
+monitor_device_id=$(python3 -m agent --db "$monitor_sync_db" add 'Dispositivo fictício' 192.0.2.10)
+read -r -p 'ID do agente provisionado: ' monitor_agent_id
+.venv/bin/python -m backend register-device "$monitor_agent_id" "$monitor_device_id"
+python3 -m agent --db "$monitor_sync_db" simulate "$monitor_device_id" success --recovery-threshold 1
+python3 -m agent --db "$monitor_sync_db" queue
+```
+
+Com a API ativa em localhost, envie a fila. O token deve corresponder ao ID usado no vínculo.
+
+```sh
+read -rs -p 'Token do agente: ' monitor_agent_token
+printf '\n'
+MONITOR_AGENT_TOKEN="$monitor_agent_token" python3 -m agent --db "$monitor_sync_db" sync --once
+unset monitor_agent_token
+python3 -m agent --db "$monitor_sync_db" queue
+```
+
+Enquanto a API estiver fora do ar, as mudanças ficam no SQLite. Sem `--once`, o emissor tenta de novo após erros transitórios, com espera crescente e variação aleatória. Um erro permanente, como dispositivo sem vínculo ou token revogado, encerra o emissor e mantém a fila. Quando a fila atinge 10.000 eventos, uma nova transição é interrompida com erro e o estado anterior é preservado. Nesse caso, sincronize a fila antes de reiniciar a coleta.
+
 ## Documentação
 
 - [Arquitetura, contratos e ameaças](docs/ARCHITECTURE.md)

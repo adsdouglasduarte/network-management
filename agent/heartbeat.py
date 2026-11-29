@@ -1,8 +1,8 @@
-import http.client
 import json
-import re
 from datetime import datetime, timedelta
 from time import monotonic, sleep
+
+from .transport import post_json, require_token
 
 AGENT_VERSION = "0.1.0"
 HEARTBEAT_PATH = "/v1/agents/heartbeat"
@@ -10,28 +10,11 @@ MAX_RESPONSE_BYTES = 4096
 
 
 def send_heartbeat(port: int, token: str, timeout: int) -> dict:
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
-    try:
-        connection.request(
-            "POST",
-            HEARTBEAT_PATH,
-            body=json.dumps({"agent_version": AGENT_VERSION}),
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        )
-        response = connection.getresponse()
-        if response.status != 200:
-            return {
-                "result": "error",
-                "code": "http_error",
-                "status": response.status,
-                "retryable": response.status in (408, 429) or 500 <= response.status < 600,
-            }
-        body = response.read(MAX_RESPONSE_BYTES + 1)
-    except (OSError, http.client.HTTPException):
-        return {"result": "error", "code": "connection_error", "retryable": True}
-    finally:
-        connection.close()
-
+    body = post_json(
+        port, HEARTBEAT_PATH, {"agent_version": AGENT_VERSION}, token, timeout, MAX_RESPONSE_BYTES
+    )
+    if isinstance(body, dict):
+        return body
     try:
         if len(body) > MAX_RESPONSE_BYTES:
             raise ValueError("Resposta acima do limite.")
@@ -45,8 +28,7 @@ def send_heartbeat(port: int, token: str, timeout: int) -> dict:
 
 
 def heartbeat_loop(port: int, token: str, timeout: int, interval: int, once: bool) -> bool:
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
-        raise ValueError("Defina MONITOR_AGENT_TOKEN com o token provisionado pelo backend.")
+    require_token(token)
 
     while True:
         started_at = monotonic()

@@ -4,11 +4,12 @@ import unittest
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 from httpx import ASGITransport, AsyncClient
 
 from backend.api import create_app
-from backend.storage import provision, revoke, token_digest
+from backend.storage import provision, register_device, revoke, token_digest
 
 
 class HeartbeatTest(unittest.IsolatedAsyncioTestCase):
@@ -78,3 +79,49 @@ class HeartbeatTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/health")
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["error"]["code"], "unavailable")
+
+
+    async def test_events_repeat_idempotently_and_roll_back_conflicting_batch(self):
+        device_id = str(uuid4())
+        register_device(self.path, self.agent_id, device_id)
+        event = {
+            "event_id": str(uuid4()),
+            "device_id": device_id,
+            "status": "online",
+            "observed_at": "2026-11-29T12:00:00Z",
+            "type": "status_changed",
+        }
+        url = "/v1/agents/events"
+        for _ in range(2):
+            response = await self.client.post(url, headers=self.headers, json={"events": [event]})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["acknowledged_ids"], [event["event_id"]])
+        response = await self.client.post(url, headers=self.headers, json={
+            "events": [
+                {**event, "event_id": str(uuid4())},
+                {**event, "status": "unavailable"},
+            ],
+        })
+        self.assertEqual(response.status_code, 409)
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM events").fetchone()[0], 1)
+
+    async def test_events_reject_foreign_device_and_bad_payload(self):
+        device_id = str(uuid4())
+        other_agent, _ = provision(self.path)
+        register_device(self.path, other_agent, device_id)
+        event = {
+            "event_id": str(uuid4()),
+            "device_id": device_id,
+            "status": "online",
+            "observed_at": "2026-11-29T12:00:00Z",
+            "type": "status_changed",
+        }
+        url = "/v1/agents/events"
+        for batch, code in (([event], 404), ([event] * 51, 422), ([{**event, "observed_at": 1}], 422)):
+            with self.subTest(code=code):
+                response = await self.client.post(url, headers=self.headers, json={"events": batch})
+                self.assertEqual(response.status_code, code)
+        revoke(self.path, self.agent_id)
+        response = await self.client.post(url, headers=self.headers, json={"events": [event]})
+        self.assertEqual(response.status_code, 401)

@@ -10,7 +10,7 @@ TOKEN = "a" * 43
 
 
 class HeartbeatClientTest(unittest.TestCase):
-    @patch("agent.heartbeat.http.client.HTTPConnection")
+    @patch("agent.transport.http.client.HTTPConnection")
     def test_sends_bearer_and_reads_utc_receipt(self, http_connection):
         connection = http_connection.return_value
         response = connection.getresponse.return_value
@@ -27,7 +27,7 @@ class HeartbeatClientTest(unittest.TestCase):
         self.assertEqual(request.kwargs["headers"]["Authorization"], f"Bearer {TOKEN}")
         connection.close.assert_called_once()
 
-    @patch("agent.heartbeat.http.client.HTTPConnection")
+    @patch("agent.transport.http.client.HTTPConnection")
     def test_does_not_retry_revocation_or_redirect(self, http_connection):
         response = http_connection.return_value.getresponse.return_value
         for status in (401, 307, 503):
@@ -38,7 +38,7 @@ class HeartbeatClientTest(unittest.TestCase):
             self.assertNotIn(TOKEN, str(result))
         response.read.assert_not_called()
 
-    @patch("agent.heartbeat.http.client.HTTPConnection")
+    @patch("agent.transport.http.client.HTTPConnection")
     def test_rejects_non_utc_receipt(self, http_connection):
         response = http_connection.return_value.getresponse.return_value
         response.status = 200
