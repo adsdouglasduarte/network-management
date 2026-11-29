@@ -1,0 +1,130 @@
+import argparse
+import json
+import re
+import sqlite3
+import subprocess
+from ipaddress import ip_address
+from pathlib import Path
+
+from .diagnosis import diagnose
+from .discovery import discover
+from .monitor import monitor
+from .storage import add_device, list_devices, open_database, save_observation
+
+
+def positive_integer(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 2**63 - 1:
+        raise argparse.ArgumentTypeError("informe um inteiro entre 1 e 9223372036854775807")
+    return number
+
+
+def device_name(value: str) -> str:
+    name = value.strip()
+    if not name:
+        raise argparse.ArgumentTypeError("informe um nome não vazio")
+    return name
+
+
+def seconds(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 86400:
+        raise argparse.ArgumentTypeError("informe de 1 a 86400 segundos")
+    return number
+
+
+def tcp_port(value: str) -> int:
+    port = int(value)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("informe uma porta entre 1 e 65535")
+    return port
+
+
+def host_name(value: str) -> str:
+    labels = value.removesuffix(".").split(".")
+    label_pattern = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    if len(value) > 254 or len(labels) < 2 or not all(
+        re.fullmatch(label_pattern, label) for label in labels
+    ) or labels[-1].isdigit():
+        raise argparse.ArgumentTypeError("informe um nome de domínio ASCII completo")
+    return value.removesuffix(".") + "."
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Agente local de monitoramento")
+    parser.add_argument("--db", type=Path, default=Path("agent.sqlite3"), help="caminho do banco")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    add = commands.add_parser("add", help="cadastrar dispositivo")
+    add.add_argument("name", type=device_name)
+    add.add_argument("ip", type=ip_address)
+    commands.add_parser("list", help="listar dispositivos em JSON")
+
+    simulate = commands.add_parser("simulate", help="registrar uma observação fictícia")
+    simulate.add_argument("device_id")
+    simulate.add_argument("result", choices=("success", "failure"))
+    run = commands.add_parser("run", help="sondar dispositivos cadastrados")
+    run.add_argument("device_ids", nargs="+", help="IDs dos dispositivos autorizados")
+    run.add_argument("--tcp-port", type=tcp_port, help="porta TCP. Sem a opção, usa ICMP")
+    run.add_argument("--timeout", type=seconds, default=2, help="timeout em segundos")
+    run.add_argument("--interval", type=seconds, default=60, help="intervalo em segundos")
+    run.add_argument("--once", action="store_true", help="executar somente um ciclo")
+    for command in (simulate, run):
+        command.add_argument("--failure-threshold", type=positive_integer, default=3)
+        command.add_argument("--recovery-threshold", type=positive_integer, default=2)
+    discovery = commands.add_parser("discover", help="descobrir hosts em uma sub-rede autorizada")
+    discovery.add_argument("subnet", help="sub-rede IPv4, por exemplo 192.168.18.0/24")
+    discovery.add_argument("--interface", required=True, help="interface da rede autorizada")
+    diagnosis = commands.add_parser("diagnose", help="comparar sondagens de conectividade")
+    diagnosis.add_argument("--gateway", required=True, type=ip_address, help="IP do gateway autorizado")
+    diagnosis.add_argument("--external-ip", type=ip_address, help="IP externo autorizado")
+    diagnosis.add_argument("--external-port", type=tcp_port, help="porta TCP do destino externo")
+    diagnosis.add_argument("--dns-name", type=host_name, help="domínio autorizado para consulta")
+    diagnosis.add_argument("--timeout", type=seconds, default=2, help="timeout em segundos")
+    args = parser.parse_args()
+
+    try:
+        if args.command == "diagnose":
+            if (args.external_ip is None) != (args.external_port is None):
+                diagnosis.error("informe --external-ip e --external-port juntos")
+            external = None
+            if args.external_ip is not None:
+                external = (str(args.external_ip), args.external_port)
+            report = diagnose(str(args.gateway), args.timeout, external=external, dns_name=args.dns_name)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            if any(check["result"] == "error" for check in report["checks"].values()):
+                parser.exit(1)
+            return
+        if args.command == "discover":
+            result = discover(args.subnet, args.interface)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        if args.command == "run":
+            if not monitor(
+                args.db, args.device_ids, args.tcp_port, args.timeout, args.interval,
+                args.once, args.failure_threshold, args.recovery_threshold,
+            ):
+                parser.exit(1)
+            return
+        with open_database(args.db) as connection:
+            if args.command == "add":
+                output = add_device(connection, args.name, str(args.ip))
+            elif args.command == "list":
+                output = json.dumps(list_devices(connection), ensure_ascii=False, indent=2)
+            else:
+                output = save_observation(
+                    connection,
+                    args.device_id,
+                    args.result == "success",
+                    args.failure_threshold,
+                    args.recovery_threshold,
+                )
+    except KeyboardInterrupt:
+        parser.exit(130)
+    except (OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError, ValueError) as error:
+        parser.exit(1, f"Erro: {error}\n")
+    print(output)
+
+
+if __name__ == "__main__":
+    main()

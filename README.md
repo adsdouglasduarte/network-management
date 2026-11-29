@@ -18,17 +18,72 @@ python3 -c 'import sqlite3, unittest; db = sqlite3.connect(":memory:"); print(sq
 
 A última linha imprime a versão do SQLite e o resultado `1`, usando um banco em memória. A importação de `unittest` confirma a disponibilidade do executor de testes previsto para o primeiro incremento. `command -v ping` localiza o executável sem transmitir pacotes.
 
-Quando o diretório estiver gravável para o Git, rode `git rev-parse --show-toplevel` para verificar se ele já pertence a um repositório. Se o comando indicar ausência de repositório e o caminho `.git` estiver disponível para inicialização, use:
+## Experimentar o agente local
+
+Execute na raiz do projeto. O exemplo cria um banco temporário e usa endereços reservados para documentação. Cada comando abre o mesmo banco novamente.
 
 ```sh
-git init
-git add -- AGENTS.md README.md .gitignore docs/ARCHITECTURE.md docs/DECISIONS.md docs/STATUS.md
-git diff --cached --check
-git diff --cached --stat
-git commit -m "Documenta preparação do protótipo"
+monitor_demo_dir=$(mktemp -d)
+monitor_demo_db="$monitor_demo_dir/agent.sqlite3"
+python3 -m agent --help
+caixa_id=$(python3 -m agent --db "$monitor_demo_db" add Caixa 192.0.2.10)
+python3 -m agent --db "$monitor_demo_db" add Impressora 192.0.2.11
+python3 -m agent --db "$monitor_demo_db" add Roteador 2001:db8::1
+python3 -m agent --db "$monitor_demo_db" list
+
+for tentativa in 1 2 3; do
+  python3 -m agent --db "$monitor_demo_db" simulate "$caixa_id" failure
+done
+for tentativa in 1 2; do
+  python3 -m agent --db "$monitor_demo_db" simulate "$caixa_id" success
+done
+python3 -m agent --db "$monitor_demo_db" list
+python3 -m unittest discover -s tests -v
 ```
 
-O projeto está na preparação. A implementação do agente e os testes funcionais começam após a aprovação da Fase 1.
+Os três aparelhos começam em `unknown`. A terceira falha consecutiva leva o Caixa a `unavailable`. A segunda resposta consecutiva leva a `online`. Os outros dois permanecem em `unknown`. O campo `last_observed_at` guarda a hora da observação em UTC.
+
+O comando `simulate` grava resultados fictícios sem enviar pacotes. As opções `--failure-threshold` e `--recovery-threshold` valem para cada invocação de `simulate`. Use os mesmos valores durante uma sequência para reproduzir um conjunto de regras.
+
+## Executar sondagens autorizadas
+
+Use um banco separado da simulação. Comece pelo loopback do próprio notebook:
+
+```sh
+monitor_probe_dir=$(mktemp -d)
+monitor_probe_db="$monitor_probe_dir/agent.sqlite3"
+local_id=$(python3 -m agent --db "$monitor_probe_db" add Local 127.0.0.1)
+python3 -m agent --db "$monitor_probe_db" run "$local_id" --once
+python3 -m agent --db "$monitor_probe_db" list
+```
+
+Sem `--once`, a CLI repete os ciclos até Ctrl+C. Use `--tcp-port PORTA` para testar uma porta conhecida e autorizada. Passe um ou mais IDs explícitos. Cada execução usa o mesmo protocolo, porta e limiares para esses IDs. Mantenha um único ciclo por dispositivo e use um banco separado para comparar protocolos, pois o estado atual é por dispositivo.
+
+O intervalo padrão é 60 s entre inícios de ciclos, e cada sondagem espera até 2 s pela resposta. Se o ciclo demorar mais que o intervalo, o próximo começa após o término. Cada linha JSON traz `success`, `failure` ou `error`. Um erro local é exibido sem alterar o estado. No modo `--once`, erro local encerra com código 1 depois do ciclo. Uma falha de rede conta para o limiar e continua sendo um resultado válido do ciclo.
+
+ICMP indica resposta à sondagem. TCP indica que a conexão pôde ser aberta na porta configurada. O ICMP requer que o executável `ping` tenha permissão de abrir o socket no ambiente.
+
+## Descobrir hosts na rede local
+
+Use uma sub-rede IPv4 autorizada e diretamente conectada ao notebook. Confira a interface e o prefixo com `ip -br -4 addr show`. Exemplo para a rede Wi-Fi usada no ensaio:
+
+```sh
+python3 -m agent discover 192.168.18.0/24 --interface wlp0s20f3
+```
+
+O comando precisa de `ip` (iproute2) e `ping` (iputils) no Linux. Aceita redes de até 256 endereços e inicia até 10 sondagens ICMP por segundo. O resultado indica IP local, resposta ICMP e presença na tabela de vizinhos, conforme as evidências disponíveis. A marca `gateway` identifica o roteador da rota padrão. A tabela pode conter registros antigos. Equipamentos adormecidos, com ICMP filtrado ou isolados pelo Wi-Fi podem ficar ausentes. Confira a lista antes de usar `add` para cadastrar dispositivos que deseja monitorar.
+
+## Verificar sintomas de conectividade
+
+Para testar somente o gateway autorizado:
+
+```sh
+python3 -m agent diagnose --gateway 192.168.18.1
+```
+
+Acrescente `--external-ip IP --external-port PORTA` para verificar uma conexão TCP com um destino autorizado. Acrescente `--dns-name DOMÍNIO` para consultar um domínio autorizado pelo resolvedor do sistema. As opções externas ficam desativadas por padrão. A resolução usa `getent` e pode aproveitar cache ou outras fontes do sistema, conforme sua configuração.
+
+O JSON mostra o resultado de cada verificação em `checks` e possíveis explicações em `hypotheses`, com grau de confiança. Uma resposta do gateway confirma o caminho até ele naquele momento. Uma conexão TCP só confirma acesso à porta testada.
 
 ## Documentação
 

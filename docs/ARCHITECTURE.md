@@ -59,3 +59,17 @@ O servidor deriva agente, empresa e site da credencial. Nas consultas, deriva o 
 | Alarme em massa por perda do agente | Heartbeat independente, estado desconhecido e preservação da última observação | Desligar o agente não gera incidente de queda para cada dispositivo |
 
 Limites de taxa, política da fila cheia e detalhes de sessão serão fechados nas fases responsáveis antes de implementar os respectivos controles. A retenção inicial proposta é de 90 dias para eventos e 30 dias para métricas agregadas.
+
+## Estado local implementado
+
+A CLI mantém uma linha por dispositivo no SQLite. Cada observação simulada atualiza estado, sequência e horário na mesma transação. O incremento persiste apenas a observação mais recente e a sequência necessária para decidir a próxima transição. O histórico de incidentes e a fila de envio serão introduzidos nas etapas correspondentes.
+
+O comando `run` resolve apenas os IDs fornecidos no SQLite e sonda esses endereços em sequência. A espera usa relógio monotônico. Respostas e falhas atualizam a mesma máquina de estados usada na simulação. Falhas locais de execução são emitidas como erro, preservando a última observação e a sequência. A sondagem ocorre fora da transação SQLite.
+
+## Descoberta local
+
+O comando `discover` verifica se a sub-rede autorizada está contida em um prefixo IPv4 da interface indicada. Usa uma sondagem ICMP com espera de um segundo para cada endereço elegível e consulta a tabela de vizinhos da interface. A saída diferencia resposta ICMP, IP da interface local e vizinho em cache. A descoberta apresenta candidatos sem alterar o cadastro.
+
+## Diagnóstico de conectividade
+
+O comando `diagnose` compara, conforme os destinos informados, ICMP ao gateway, TCP a um IP e porta de referência e resolução de um domínio pelo sistema. Cada observação tem seu próprio resultado. As hipóteses usam combinações de observações, com confiança baixa ou média. Uma falha de execução aparece como erro. A análise usa apenas os resultados daquele ciclo e não altera o cadastro ou estado persistido.

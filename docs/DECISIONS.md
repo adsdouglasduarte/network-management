@@ -17,3 +17,23 @@
 | Git | 2.43.0 | GPL-2.0, com avisos de componentes |
 
 As licenças acima descrevem as ferramentas utilizadas. Os detalhes de empacotamento estão em `/usr/share/doc/python3.12/copyright`, `/usr/share/doc/libsqlite3-0/copyright` e `/usr/share/doc/git/copyright`. Licenças de dependências futuras e a licença do código do projeto seguem pendentes.
+
+## Estado local no primeiro incremento
+
+Cada dispositivo recebe UUID ao ser cadastrado. O estado começa em `unknown` e alcança `online` após o limiar de respostas consecutivas, inclusive na primeira confirmação. Uma observação de sinal contrário reinicia a contagem. A escrita serializa a leitura e atualização da sequência em uma transação SQLite, preservando observações concorrentes do mesmo dispositivo.
+
+## Sondagens locais
+
+O primeiro scheduler executa em primeiro plano, sequencialmente e com uma lista explícita de IDs. A configuração de sondagem vale para a execução, o que mantém o cadastro e o banco compatíveis com o primeiro incremento. A disponibilidade de um dispositivo continua representando o resultado do método configurado para ele.
+
+ICMP usa o executável `ping` do pacote `iputils-ping` 3:20240117-1ubuntu0.1, com licença BSD-3-Clause conforme `/usr/share/doc/iputils-ping/copyright`. TCP usa a biblioteca padrão do Python.
+
+## Descoberta IPv4
+
+Limitar a descoberta a redes de até 256 endereços, com dez sondagens por segundo e até doze em execução concorrente. A seleção explícita de interface e prefixo evita atingir redes adjacentes. Usar o cache de vizinhos como indício complementar e manter o cadastro manual para confirmar quais equipamentos devem ser monitorados.
+
+A leitura de endereços, rotas e vizinhos usa `ip` do pacote `iproute2` 6.1.0-1ubuntu6.4. A licença principal é GPL-2 conforme `/usr/share/doc/iproute2/copyright`.
+
+## Diagnóstico
+
+Usar IP literal no teste TCP para que o resultado não dependa da resolução de nomes. Usar `getent ahosts` para reproduzir o caminho de resolução do sistema, que pode incluir cache e fontes locais. O executável pertence ao pacote `libc-bin` 2.39-0ubuntu8.12, da glibc.
