@@ -35,6 +35,15 @@ def open_database(path: Path):
                     status TEXT NOT NULL
                 )
             """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS pending_snapshots (
+                    device_id TEXT PRIMARY KEY NOT NULL,
+                    revision TEXT NOT NULL,
+                    observed_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    latency_ms REAL
+                )
+            """)
             yield connection
     finally:
         connection.close()
@@ -63,6 +72,7 @@ def save_observation(
     success: bool,
     failure_threshold: int,
     recovery_threshold: int,
+    latency_ms: float | None = None,
 ) -> str:
     # Reserve the write transaction before reading the streak.
     connection.execute("BEGIN IMMEDIATE")
@@ -87,6 +97,13 @@ def save_observation(
         "UPDATE devices SET status = ?, streak = ?, last_observed_at = ? WHERE id = ?",
         (status, streak, observed_at, device_id),
     )
+    connection.execute("""
+        INSERT INTO pending_snapshots (device_id, revision, observed_at, status, latency_ms)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (device_id) DO UPDATE SET
+            revision = excluded.revision, observed_at = excluded.observed_at,
+            status = excluded.status, latency_ms = excluded.latency_ms
+    """, (device_id, str(uuid4()), observed_at, status, latency_ms))
     return status
 
 
@@ -106,4 +123,22 @@ def acknowledge_events(connection: sqlite3.Connection, event_ids: list[str]) -> 
     connection.executemany(
         "DELETE FROM pending_events WHERE event_id = ?",
         ((event_id,) for event_id in event_ids),
+    )
+
+
+def pending_snapshot_count(connection: sqlite3.Connection) -> int:
+    return connection.execute("SELECT COUNT(*) FROM pending_snapshots").fetchone()[0]
+
+
+def pending_snapshots(connection: sqlite3.Connection) -> list[dict]:
+    rows = connection.execute("""
+        SELECT device_id, revision, observed_at, status, latency_ms
+        FROM pending_snapshots ORDER BY observed_at, device_id LIMIT ?
+    """, (EVENT_BATCH_SIZE,))
+    return [dict(row) for row in rows]
+
+
+def acknowledge_snapshots(connection: sqlite3.Connection, revisions: list[tuple[str, str]]) -> None:
+    connection.executemany(
+        "DELETE FROM pending_snapshots WHERE device_id = ? AND revision = ?", revisions
     )

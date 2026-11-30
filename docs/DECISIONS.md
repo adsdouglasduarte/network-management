@@ -47,3 +47,25 @@ O protótipo usa SQLite no servidor para persistir o cadastro e a última comuni
 Executar o emissor de heartbeat em paralelo ao processo de sondagens para que uma API indisponível não atrase a coleta local. No protótipo, a conexão HTTP fica restrita ao loopback e a credencial é fornecida por variável de ambiente. O emissor registra apenas a classe do erro ou o recibo e encerra diante de uma rejeição permanente.
 
 Registrar somente transições de estado na fila e manter o UUID original em cada reenvio. Ao atingir o limite da fila, preservar o estado anterior e sinalizar a interrupção da coleta, evitando uma transição sem registro. Nesta fase, o vínculo de UUIDs no backend é feito pela CLI local e impede que um agente publique eventos de dispositivo pertencente a outro.
+
+O protótipo tem uma credencial de leitura vinculada a um agente, configurada no processo da API. Essa credencial permite testar o fluxo do dashboard local antes das sessões de usuário da Fase 6. Derivar os incidentes das transições mantém a ordem de observação mesmo quando o envio ocorre com atraso.
+
+Conservar um snapshot por dispositivo para limitar armazenamento e tráfego. Enviar a duração da sondagem bem-sucedida medida no agente, com o custo da execução de `ping` incluído na medição ICMP. O histórico continua usando transições para manter o início e fim dos incidentes.
+
+A retenção usa o horário da observação, preservando as transições essenciais à leitura no limite da janela. Registrar impressões digitais dos eventos expirados permite manter a idempotência e detectar reaproveitamento de IDs. O tamanho dessa tabela precisa ser medido antes da operação comercial.
+
+## Interface web
+
+Vue 3.5.46, Vite 8.4.0, plugin Vue 6.0.11 e vue-tsc 3.3.14 têm licença MIT. TypeScript 6.0.3 usa Apache-2.0. O ensaio usou Node.js 22.21.1 e npm 11.8.0. As versões instaladas estão fixadas no lockfile do frontend.
+
+O proxy do Vite fica em loopback e limita o encaminhamento às duas rotas de leitura. A credencial é lida no processo do Vite. A interface foi desenvolvida para a API local enquanto o projeto prepara as sessões de usuário da Fase 6.
+
+Simular entregas gravando alertas no SQLite na mesma transação dos eventos. Uma recuperação gera alerta apenas quando existe uma queda simulada correspondente. Usar uma janela inicial de 180 s para heartbeat e para a idade da observação evita simular notificações para eventos antigos após reconexão.
+
+Usar pausa manual com duração por dispositivo. Suprimir notificações durante a manutenção, inclusive para eventos observados durante a pausa e recebidos logo depois. Usar o mesmo histórico de dispositivos e incidentes da API para gerar os relatórios, com saída pelo terminal para permitir escolher o destino.
+
+O emissor Telegram usa a biblioteca padrão e é opcional. Persistir a tentativa antes do envio evita que duas instâncias enviem o mesmo alerta. Após uma falha ambígua, exigir conferência do operador reduz o risco de duplicatas. O vínculo inicial cobre apenas alertas novos e mantém a entrega associada ao bot e ao chat autorizados.
+
+## Base de isolamento no PostgreSQL
+
+Validar com PostgreSQL 16.15 do pacote Ubuntu 16.15-0ubuntu0.24.04.1, licenciado sob PostgreSQL License no núcleo. O ensaio usou binários extraídos em `/tmp` e um socket Unix privado. Usar RLS com papel sem privilégios administrativos e chaves compostas para restringir leitura, escrita e referências. Os logins SCRAM são descartáveis e servem para validar a fronteira do banco antes da integração com autenticação HTTP.

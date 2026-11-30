@@ -2,7 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -88,7 +88,7 @@ class HeartbeatTest(unittest.IsolatedAsyncioTestCase):
             "event_id": str(uuid4()),
             "device_id": device_id,
             "status": "online",
-            "observed_at": "2026-11-29T12:00:00Z",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
             "type": "status_changed",
         }
         url = "/v1/agents/events"
@@ -114,7 +114,7 @@ class HeartbeatTest(unittest.IsolatedAsyncioTestCase):
             "event_id": str(uuid4()),
             "device_id": device_id,
             "status": "online",
-            "observed_at": "2026-11-29T12:00:00Z",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
             "type": "status_changed",
         }
         url = "/v1/agents/events"

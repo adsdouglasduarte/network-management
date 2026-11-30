@@ -1,21 +1,25 @@
+import asyncio
 import json
 import re
 import sqlite3
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.requests import ClientDisconnect
 
+from .queries import Reader, devices_page, incidents_page
+from .retention import prune_events, retention_days, run_retention
 from .storage import (
     IngestionError, check_health, database_path, initialize, is_active,
-    receive_events, receive_heartbeat, token_digest,
+    receive_events, receive_heartbeat, receive_snapshots, token_digest,
 )
 
 BEARER = re.compile(r"Bearer ([A-Za-z0-9_-]{43})", re.IGNORECASE | re.ASCII)
@@ -31,12 +35,10 @@ class HeartbeatReceipt(BaseModel):
     received_at: datetime
 
 
-class DeviceEvent(BaseModel):
+class DeviceObservation(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    event_id: UUID
     device_id: UUID
     observed_at: AwareDatetime
-    type: Literal["status_changed"]
     status: Literal["unknown", "online", "unavailable", "degraded"]
 
     @field_validator("observed_at", mode="before")
@@ -47,6 +49,31 @@ class DeviceEvent(BaseModel):
         return value
 
 
+class DeviceEvent(DeviceObservation):
+    event_id: UUID
+    type: Literal["status_changed"]
+
+
+class DeviceSnapshot(DeviceObservation):
+    latency_ms: float | None = Field(ge=0, allow_inf_nan=False, strict=True)
+
+
+class SnapshotBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshots: list[DeviceSnapshot] = Field(min_length=1, max_length=50)
+
+    @field_validator("snapshots")
+    @classmethod
+    def require_unique_devices(cls, values: list[DeviceSnapshot]) -> list[DeviceSnapshot]:
+        if len({item.device_id for item in values}) != len(values):
+            raise ValueError("Informe um snapshot por dispositivo.")
+        return values
+
+
+class SnapshotReceipt(BaseModel):
+    acknowledged_device_ids: list[UUID]
+
+
 class EventBatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     events: list[DeviceEvent] = Field(min_length=1, max_length=50)
@@ -54,6 +81,7 @@ class EventBatch(BaseModel):
 
 class EventReceipt(BaseModel):
     acknowledged_ids: list[UUID]
+    expired_ids: list[UUID] = Field(default_factory=list)
 
 
 class RequestError(Exception):
@@ -95,13 +123,41 @@ async def authenticated_json(request: Request, database: Path, limit: int) -> tu
         raise RequestError(400, "invalid_json", "JSON inválido") from exc
 
 
-def create_app(path: Path | None = None) -> FastAPI:
+class ReadQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limit: int = Field(default=25, ge=1, le=100)
+    cursor: str | None = Field(default=None, min_length=1, max_length=512)
+
+
+class IncidentQuery(ReadQuery):
+    device_id: UUID | None = None
+
+
+def cursor_position(reader: Reader, scope: str, cursor: str | None, fields: int) -> list[str]:
+    if cursor is None:
+        return [""] * fields
+    try:
+        return reader.decode(scope, cursor, fields)
+    except ValueError as exc:
+        raise RequestError(422, "validation_error", str(exc)) from exc
+
+
+def create_app(path: Path | None = None, *, reader: Reader | None = None) -> FastAPI:
     database = path if path is not None else database_path()
+    reader = reader if reader is not None else Reader.from_environment()
+    days = retention_days()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await run_in_threadpool(initialize, database)
-        yield
+        await run_in_threadpool(prune_events, database, days)
+        cleanup = asyncio.create_task(run_retention(database, days))
+        try:
+            yield
+        finally:
+            cleanup.cancel()
+            with suppress(asyncio.CancelledError):
+                await cleanup
 
     app = FastAPI(lifespan=lifespan)
 
@@ -112,6 +168,40 @@ def create_app(path: Path | None = None) -> FastAPI:
     @app.exception_handler(RequestError)
     async def request_error(_request: Request, exc: RequestError):
         return error(exc.status, exc.code, str(exc))
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, _exc: RequestValidationError):
+        return error(422, "validation_error", "Parâmetros de consulta inválidos")
+
+    def authenticate_reader(request: Request) -> Reader:
+        authorization = request.headers.getlist("authorization")
+        match = BEARER.fullmatch(authorization[0]) if len(authorization) == 1 else None
+        if match is None or reader is None or not reader.accepts(match[1]):
+            raise invalid_credentials()
+        return reader
+
+    @app.get("/v1/devices")
+    def list_devices(request: Request, query: Annotated[ReadQuery, Query()]):
+        scope = authenticate_reader(request)
+        after_id, = cursor_position(scope, "devices", query.cursor, 1)
+        rows = devices_page(database, scope.agent_id, after_id, query.limit + 1)
+        items = rows[:query.limit]
+        cursor = scope.encode("devices", [items[-1]["device_id"]]) if len(rows) > query.limit else None
+        return {"items": items, "next_cursor": cursor}
+
+    @app.get("/v1/incidents")
+    def list_incidents(request: Request, query: Annotated[IncidentQuery, Query()]):
+        scope = authenticate_reader(request)
+        device_id = str(query.device_id) if query.device_id is not None else None
+        cursor_scope = f"incidents:{device_id or ''}"
+        before = cursor_position(scope, cursor_scope, query.cursor, 2)
+        rows = incidents_page(database, scope.agent_id, device_id, before, query.limit + 1)
+        items = rows[:query.limit]
+        cursor = None
+        if len(rows) > query.limit:
+            last = items[-1]
+            cursor = scope.encode(cursor_scope, [last["opened_at"], last["incident_id"]])
+        return {"items": items, "next_cursor": cursor}
 
     @app.get("/health")
     def health():
@@ -176,13 +266,37 @@ def create_app(path: Path | None = None) -> FastAPI:
             for item in batch.events
         ]
         try:
-            acknowledged = await run_in_threadpool(receive_events, database, digest, events)
+            acknowledged, expired = await run_in_threadpool(receive_events, database, digest, events)
         except IngestionError as exc:
             if str(exc) == "invalid_credentials":
                 raise invalid_credentials() from exc
             if str(exc) == "not_found":
                 raise RequestError(404, "not_found", "Dispositivo fora do escopo ou inexistente") from exc
             raise RequestError(409, "event_conflict", "Identificador reutilizado com conteúdo diferente") from exc
-        return {"acknowledged_ids": list(dict.fromkeys(acknowledged))}
+        return {"acknowledged_ids": acknowledged, "expired_ids": expired}
+
+    @app.post("/v1/agents/snapshots", response_model=SnapshotReceipt)
+    async def ingest_snapshots(request: Request):
+        digest, payload = await authenticated_json(request, database, 64 * 1024)
+        try:
+            batch = SnapshotBatch.model_validate(payload)
+        except ValidationError as exc:
+            raise RequestError(422, "validation_error", "Dados inválidos") from exc
+        snapshots = [
+            {
+                "device_id": str(item.device_id),
+                "observed_at": item.observed_at.astimezone(timezone.utc).isoformat(),
+                "status": item.status,
+                "latency_ms": item.latency_ms,
+            }
+            for item in batch.snapshots
+        ]
+        try:
+            acknowledged = await run_in_threadpool(receive_snapshots, database, digest, snapshots)
+        except IngestionError as exc:
+            if str(exc) == "invalid_credentials":
+                raise invalid_credentials() from exc
+            raise RequestError(404, "not_found", "Dispositivo fora do escopo ou inexistente") from exc
+        return {"acknowledged_device_ids": acknowledged}
 
     return app

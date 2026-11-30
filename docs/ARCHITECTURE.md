@@ -21,7 +21,8 @@ A tabela descreve os campos expostos. IDs são UUIDs e horários são RFC 3339 e
 | Endpoint | Autenticação e entrada | Resposta de sucesso |
 |---|---|---|
 | `POST /v1/agents/heartbeat` | Bearer individual do agente. Objeto com `agent_version` (texto de 1 a 64 caracteres) | `200`, objeto com `received_at` (horário do servidor) |
-| `POST /v1/agents/events` | Bearer individual do agente. Objeto `events` com 1 a 50 itens no formato abaixo | `200`, objeto com `acknowledged_ids` (UUIDs de itens aceitos, incluindo duplicatas idênticas) |
+| `POST /v1/agents/events` | Bearer individual do agente. Objeto `events` com 1 a 50 itens no formato abaixo | `200`, objeto com `acknowledged_ids` (UUIDs de itens processados, incluindo duplicatas idênticas) e `expired_ids` (IDs confirmados cujo detalhe expirou) |
+| `POST /v1/agents/snapshots` | Bearer individual do agente. Objeto `snapshots` com 1 a 50 registros, um por dispositivo, até 64 KiB | `200`, objeto com `acknowledged_device_ids` |
 | `GET /v1/devices` | Sessão de usuário com permissão de leitura. Filtro opcional `site_id` | `200`, página de dispositivos no formato abaixo |
 | `GET /v1/incidents` | Sessão de usuário com permissão de leitura. Filtros opcionais `site_id` e `device_id` | `200`, página de incidentes no formato abaixo |
 | `GET /health` | Sem autenticação. Sem parâmetros | `200` com `{"status":"ok"}` se a API puder consultar sua persistência, ou `503` se indisponível |
@@ -85,3 +86,49 @@ O emissor `agent heartbeat` roda em um processo separado do monitoramento e usa 
 Cada transição local atualiza o dispositivo e enfileira o evento na mesma transação SQLite. A fila mantém até 10.000 eventos e o envio ocorre em lotes de até 50, em ordem de registro. O agente remove o lote somente quando a resposta confirma seus IDs. Falhas de conexão, HTTP 408, 429 e 5xx são retentadas no modo contínuo. A espera cresce exponencialmente, tem variação aleatória e fica limitada a 60 s.
 
 O operador vincula cada UUID de dispositivo a um agente antes da ingestão. No protótipo, a chave de deduplicação é `(agent_id, event_id)` e o servidor grava o lote em uma transação. O mesmo ID com conteúdo equivalente é confirmado novamente. Um evento fora do escopo ou com conteúdo conflitante invalida o lote inteiro. O servidor conserva o histórico recebido, e as consultas de estado atual e incidentes serão implementadas em seguida.
+
+## Consultas no protótipo local
+
+As rotas de leitura aceitam uma credencial própria, configurada no servidor para um agente específico. Sessões de usuários, vínculos de site e isolamento entre empresas são previstos na Fase 6. A resposta local usa `site_id: null`, e o filtro por site fica para essa fase. Nome e endereço podem ser informados no cadastro do vínculo. A migração do SQLite aceita registros anteriores sem esses atributos.
+
+O dispositivo mostra a observação mais recente entre seu snapshot e suas transições. Após 180 s sem heartbeat, o estado exibido é `unknown` e a data da última observação é preservada. Sem duração disponível para a observação mais recente, `latency_ms` é nulo. A perda de heartbeat não cria incidentes. Os incidentes são reconstruídos por dispositivo em ordem de observação, abrindo com `unavailable` e fechando ao chegar a `online`. O cursor assinado é vinculado à rota, ao agente e ao filtro.
+
+## Snapshots de sondagem
+
+Cada snapshot contém `device_id`, `observed_at`, `status` e `latency_ms` (número finito não negativo ou nulo). O agente persiste a última sondagem por dispositivo, inclusive se o estado permanece igual. Ao confirmar o envio, a exclusão do snapshot local verifica a revisão que foi enviada para preservar uma sondagem concorrente. O backend valida o vínculo e mantém apenas o snapshot mais recente. Uma repetição antiga recebe confirmação sem sobrescrever o registro atual. O histórico de incidentes continua derivado das transições.
+
+## Retenção de eventos
+
+O backend executa a limpeza ao iniciar e a cada hora. O corte de 90 dias usa o horário de observação em UTC e pode ser ajustado por `MONITOR_EVENT_RETENTION_DAYS`. Em uma transação, a limpeza preserva a última observação anterior ao corte e o início do último período online ou indisponível. Isso permite manter incidentes abertos ou fechados dentro do período consultável, mesmo quando começaram antes do corte.
+
+Eventos removidos deixam apenas o ID, o agente e uma impressão digital do conteúdo para idempotência. Um reenvio equivalente recebe confirmação com o ID em `expired_ids`, enquanto conteúdo divergente retorna 409. Um evento inédito, recebido com horário anterior ao corte aplicado, também recebe confirmação de expiração sem aparecer nas consultas. O corte é monotônico. Os resumos permanecem no protótipo e seu crescimento deve ser medido antes da operação comercial. A retenção de métricas agregadas será definida quando houver histórico de métricas.
+
+## Dashboard local
+
+Vue 3 renderiza disposições responsivas com busca, filtros, detalhes e incidentes. O navegador consulta apenas a mesma origem do Vite. O proxy local encaminha as rotas de leitura ao FastAPI em `127.0.0.1:8000` com uma credencial do processo. O frontend atualiza as consultas a cada 30 segundos e preserva a última leitura com aviso se a API ficar indisponível. A última observação do aparelho e a última atualização do painel são exibidas separadamente.
+
+## Alertas simulados
+
+Ao aceitar um evento inédito, a API registra a simulação e a transição na mesma transação SQLite. Um evento de queda tem chave única por agente e evento. A recuperação é vinculada à queda simulada correspondente. O lote é avaliado por horário de observação. Só uma transição recente, recebida com heartbeat atual, pode gerar alerta. Eventos atrasados ainda podem compor o histórico. A perda de heartbeat e os estados desconhecido e degradado não disparam alertas de queda. A CLI `backend alerts` consulta os resultados persistidos.
+
+A CLI grava uma pausa temporária por dispositivo. A última janela vale para o horário de observação ou recebimento do evento. A pausa suprime a entrega simulada e preserva a transição no histórico. Uma recuperação durante a pausa encerra a associação com a queda, sem notificação tardia.
+
+A CLI exporta HTML e CSV por agente a partir de uma leitura transacional do SQLite. O relatório reúne estado, horários UTC, duração disponível e incidentes retidos. HTML escapa texto de dispositivos e CSV protege campos que poderiam ser interpretados como fórmulas.
+
+## Entrega Telegram
+
+O emissor é iniciado explicitamente com um agente e um chat numérico. O SQLite registra o vínculo com o destino, a ativação e as tentativas. A entrega considera alertas recentes posteriores à ativação e respeita a pausa do dispositivo. Uma recuperação depende da confirmação da queda. A API externa recebe mensagens de texto com o nome do dispositivo, o sintoma e o horário UTC. O emissor usa HTTPS, carrega a credencial do ambiente e mantém o token fora dos registros.
+
+O emissor respeita o intervalo informado pelo Telegram para respostas 429. Uma falha antes de enviar permite nova tentativa. Uma resposta ambígua ou um envio interrompido fica como entrega incerta para verificação manual. [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage)
+
+## Modelo PostgreSQL da Fase 6
+
+O schema `monitor` contém empresas, usuários, associações, sites, agentes e dispositivos. O acesso usa a identidade da sessão do banco e um vínculo de empresa administrado no servidor. RLS aplica o escopo às leituras e escritas. Chaves estrangeiras compostas impedem que um dispositivo aponte para site ou agente de outra empresa. O papel de acesso do protótipo não pode ler digests de credenciais ou editar os vínculos. Sessões HTTP e permissões de negócio por papel serão integradas em seguida. [Row Security Policies no PostgreSQL 16](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)
+
+### Migração planejada do SQLite
+
+1. Ler uma cópia consistente do SQLite central e preparar uma tabela de correspondência revisada de agente para empresa e site. Criar empresas, sites e contas de destino explicitamente. Bloquear a importação se faltar vínculo, houver UUID inválido ou uma referência não puder ser resolvida.
+2. Importar agentes e dispositivos em transação, preservando UUIDs e escopo. Reemitir credenciais dos agentes antes da troca, com validação de revogação e sem copiar tokens em texto. Vincular pessoas a empresas com papéis explícitos.
+3. Quando o modelo operacional estiver pronto, migrar eventos, snapshots, confirmações de expiração e estados de alertas preservando a idempotência. Conciliar contagens por agente e dispositivo, verificar referências e comparar amostras da leitura antiga e da nova. Manter o SQLite como referência até aprovar a troca e testar restauração em uma instância separada.
+
+O primeiro incremento verifica apenas o modelo e o acesso no PostgreSQL com dados sintéticos. A API existente não usa esse banco ainda.

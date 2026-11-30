@@ -4,8 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from agent.storage import add_device, list_devices, open_database, pending_batch, save_observation
-from agent.sync import sync_batch
+from agent.storage import (
+    add_device, list_devices, open_database, pending_batch, pending_snapshots, save_observation,
+)
+from agent.sync import sync_batch, sync_snapshot_batch
 
 
 class EventQueueTest(unittest.TestCase):
@@ -51,3 +53,50 @@ class EventQueueTest(unittest.TestCase):
         with open_database(self.path) as connection:
             self.assertEqual(list_devices(connection)[0]["status"], "online")
             self.assertEqual(len(pending_batch(connection)), 1)
+
+
+    @patch("agent.sync.post_json")
+    def test_snapshot_keeps_latest_probe_and_preserves_new_revision_during_upload(self, post):
+        self.record(True)
+        self.record(True)
+        self.assertEqual(len(self.pending()), 1)
+        with open_database(self.path) as connection:
+            first = pending_snapshots(connection)[0]
+
+        def acknowledge_while_probing(*args):
+            self.assertEqual(args[1], "/v1/agents/snapshots")
+            self.assertNotIn("revision", args[2]["snapshots"][0])
+            with open_database(self.path) as connection:
+                save_observation(connection, self.device, True, 1, 1, 3.25)
+            return json.dumps({"acknowledged_device_ids": [self.device]}).encode()
+
+        post.side_effect = acknowledge_while_probing
+        result = sync_snapshot_batch(self.path, 8000, "a" * 43, 2)
+        self.assertEqual(result["acknowledged"], 1)
+        with open_database(self.path) as connection:
+            latest, = pending_snapshots(connection)
+        self.assertNotEqual(latest["revision"], first["revision"])
+        self.assertEqual(latest["latency_ms"], 3.25)
+        post.side_effect = None
+        post.return_value = json.dumps({"acknowledged_device_ids": [self.device]}).encode()
+        self.assertEqual(sync_snapshot_batch(self.path, 8000, "a" * 43, 2)["acknowledged"], 1)
+        with open_database(self.path) as connection:
+            self.assertEqual(pending_snapshots(connection), [])
+
+
+    @patch("agent.sync.post_json")
+    def test_reports_expired_events_and_preserves_queue_for_inconsistent_receipt(self, post):
+        self.record(True)
+        event, = self.pending()
+        event_id = event["event_id"]
+        post.side_effect = [
+            json.dumps({"acknowledged_ids": [event_id], "expired_ids": ["unexpected"]}).encode(),
+            json.dumps({"acknowledged_ids": [event_id], "expired_ids": [event_id]}).encode(),
+        ]
+        self.assertEqual(sync_batch(self.path, 8000, "a" * 43, 2)["code"], "invalid_receipt")
+        self.assertEqual(self.pending(), [event])
+        self.assertEqual(
+            sync_batch(self.path, 8000, "a" * 43, 2),
+            {"result": "success", "acknowledged": 1, "expired": 1},
+        )
+        self.assertEqual(self.pending(), [])

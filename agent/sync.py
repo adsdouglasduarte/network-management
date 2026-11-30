@@ -3,10 +3,34 @@ from pathlib import Path
 from random import uniform
 from time import sleep
 
-from .storage import acknowledge_events, open_database, pending_batch
+from .storage import (
+    acknowledge_events, acknowledge_snapshots, open_database, pending_batch, pending_snapshots,
+)
 from .transport import post_json, require_token
 
 MAX_RECEIPT_BYTES = 4096
+
+
+def read_receipt(body: bytes) -> dict:
+    if len(body) > MAX_RECEIPT_BYTES:
+        raise ValueError("Recibo excede o limite.")
+    receipt = json.loads(body.decode("utf-8"))
+    if not isinstance(receipt, dict):
+        raise ValueError("Recibo inválido.")
+    return receipt
+
+
+def receipt_ids(receipt: dict, field: str) -> set[str]:
+    ids = receipt[field]
+    if not isinstance(ids, list) or not all(isinstance(value, str) for value in ids):
+        raise ValueError("Identificadores inválidos.")
+    if len(set(ids)) != len(ids):
+        raise ValueError("Identificadores repetidos.")
+    return set(ids)
+
+
+def invalid_receipt() -> dict:
+    return {"result": "error", "code": "invalid_receipt", "retryable": False}
 
 
 def sync_batch(db: Path, port: int, token: str, timeout: int) -> dict:
@@ -23,17 +47,44 @@ def sync_batch(db: Path, port: int, token: str, timeout: int) -> dict:
 
     expected = {event["event_id"] for event in events}
     try:
-        if len(body) > MAX_RECEIPT_BYTES:
-            raise ValueError("Recibo excede o limite.")
-        ids = json.loads(body.decode("utf-8"))["acknowledged_ids"]
-        if not isinstance(ids, list) or len(ids) != len(expected) or set(ids) != expected:
+        receipt = read_receipt(body)
+        acknowledged = receipt_ids(receipt, "acknowledged_ids")
+        expired = receipt_ids(receipt, "expired_ids") if "expired_ids" in receipt else set()
+        if acknowledged != expected or not expired <= acknowledged:
             raise ValueError("Recibo não corresponde ao lote.")
-    except (TypeError, KeyError, ValueError, RecursionError):
-        return {"result": "error", "code": "invalid_receipt", "retryable": False}
+    except (ValueError, KeyError, RecursionError):
+        return invalid_receipt()
 
     with open_database(db) as connection:
-        acknowledge_events(connection, ids)
-    return {"result": "success", "acknowledged": len(ids)}
+        acknowledge_events(connection, sorted(expected))
+    result = {"result": "success", "acknowledged": len(expected)}
+    if expired:
+        result["expired"] = len(expired)
+    return result
+
+
+def sync_snapshot_batch(db: Path, port: int, token: str, timeout: int) -> dict:
+    with open_database(db) as connection:
+        snapshots = pending_snapshots(connection)
+    if not snapshots:
+        return {"result": "empty"}
+
+    revisions = [(snapshot["device_id"], snapshot.pop("revision")) for snapshot in snapshots]
+    body = post_json(
+        port, "/v1/agents/snapshots", {"snapshots": snapshots}, token, timeout, MAX_RECEIPT_BYTES
+    )
+    if isinstance(body, dict):
+        return body
+    try:
+        acknowledged = receipt_ids(read_receipt(body), "acknowledged_device_ids")
+        if acknowledged != {device for device, _ in revisions}:
+            raise ValueError("Recibo não corresponde ao lote.")
+    except (ValueError, KeyError, RecursionError):
+        return invalid_receipt()
+
+    with open_database(db) as connection:
+        acknowledge_snapshots(connection, revisions)
+    return {"result": "success", "kind": "snapshots", "acknowledged": len(revisions)}
 
 
 def sync_events(
@@ -43,6 +94,8 @@ def sync_events(
     delay = 1
     while True:
         report = sync_batch(db, port, token, timeout)
+        if report["result"] == "empty":
+            report = sync_snapshot_batch(db, port, token, timeout)
         print(json.dumps(report), flush=True)
         result = report["result"]
         if result == "error":

@@ -12,7 +12,9 @@ from .discovery import discover
 from .heartbeat import heartbeat_loop
 from .monitor import monitor
 from .sync import sync_events
-from .storage import add_device, list_devices, open_database, pending_count, save_observation
+from .storage import (
+    add_device, list_devices, open_database, pending_count, pending_snapshot_count, save_observation,
+)
 
 
 def positive_integer(value: str) -> int:
@@ -140,7 +142,10 @@ def main() -> None:
             elif args.command == "list":
                 output = json.dumps(list_devices(connection), ensure_ascii=False, indent=2)
             elif args.command == "queue":
-                output = json.dumps({"pending": pending_count(connection)})
+                output = json.dumps({
+                    "pending": pending_count(connection),
+                    "pending_snapshots": pending_snapshot_count(connection),
+                })
             else:
                 output = save_observation(
                     connection,

@@ -64,6 +64,52 @@ Registrar separadamente o relato de incidentes, as estimativas de impacto e a di
 - Ensaio com a API fora do ar e reiniciada confirmou a retenção de dois eventos. Um recibo foi descartado de propósito. O reenvio esvaziou a fila e deixou somente os dois registros originais no servidor.
 - Dezoito testes do agente e seis do backend passaram. Os testes cobrem fila cheia, recibo incompleto, repetição, conflito, lote inválido e dispositivo fora do escopo.
 
-## Próximo incremento
+## Fase 3 — Consultas de dispositivos e incidentes
 
-Implementar as consultas autenticadas de dispositivos e incidentes e a política de retenção. A sincronização de snapshots segue pendente.
+- Consultas autenticadas e paginadas disponíveis em localhost, com credencial de leitura restrita a um agente. Estado fica desconhecido após 180 s sem heartbeat. Perda do agente não abre incidentes de dispositivos.
+- Dezoito testes do agente e nove do backend passaram. As consultas cobrem escopo, paginação, dado desatualizado e reconstrução após eventos fora de ordem.
+
+## Fase 3 — Snapshots de sondagem
+
+- Cada dispositivo mantém a última sondagem pendente. O servidor recebe horário, estado e duração mesmo quando o estado permanece igual. Snapshots atrasados não substituem registros mais recentes.
+- Dezenove testes do agente e onze do backend passaram. Em loopback, duas sondagens feitas com a API fora do ar geraram uma transição e um snapshot. Após a sincronização, a API mostrou o horário e a duração da segunda sondagem.
+
+## Fase 3 — Retenção de eventos
+
+- Limpeza automática ao iniciar a API e a cada hora, com janela padrão de 90 dias. O histórico conserva a observação e a transição necessárias no limite da janela.
+- Vinte testes do agente e quinze do backend passaram. A limpeza foi validada em bancos temporários com incidentes abertos, incidentes que atravessam o corte, reenvio de eventos expirados e conflito de conteúdo.
+- Fase 3 concluída no protótipo local. Medir o crescimento dos resumos de deduplicação antes da operação comercial. A retenção de métricas agregadas depende da criação de um histórico de métricas.
+
+## Fase 4 — Primeiro dashboard local
+
+- Dashboard em Vue 3, Vite e TypeScript, com busca, filtro por estado, última observação e ações por equipamento. Os incidentes aparecem em aberto ou em uma lista de até dez casos recentes.
+- A leitura usa proxy local do Vite e credencial retida no servidor. A interface distingue falta de resposta de observação sem confirmação.
+- Dois testes de lógica e o build passaram. O Chrome validou com dados sintéticos a integração da API, a busca, os detalhes, os incidentes e o layout em 1280, 390 e 320 px. Falta validar a compreensão com uma pessoa sem conhecimento técnico.
+- O usuário abriu o dashboard no notebook e autorizou o ensaio com seis dispositivos reais. Todos responderam às sondagens iniciais. O painel recebeu seis transições e seis snapshots. O ensaio usou bancos temporários e mantém os IPs individuais fora do repositório.
+- A saúde da internet e do agente poderá ser detalhada quando a API expuser a telemetria correspondente.
+
+## Fase 5 — Alertas simulados
+
+- Queda e recuperação geram registros simulados no SQLite, acessíveis pela CLI. Eventos repetidos, históricos ou recebidos fora de ordem e perda do heartbeat não geram uma nova queda.
+- Vinte testes do agente e dezenove do backend passaram. O ensaio local da CLI confirmou uma queda e uma recuperação após reabrir o banco e reenviar o mesmo lote.
+
+## Fase 5 — Pausa e relatórios
+
+- A CLI aplica ou encerra pausas por dispositivo. Eventos continuam no histórico e alertas suprimidos durante a pausa não são reenviados.
+- Exportação de relatório técnico HTML/CSV por agente com horários UTC, evidências, observações e limitações.
+- Vinte testes do agente e vinte e três do backend passaram. O ensaio com banco temporário conferiu os comandos de pausa e os dois formatos.
+
+## Fase 5 — Canal Telegram
+
+- Implementado emissor HTTPS opcional com vínculo por agente, registro de tentativas, respeito a pausas e tratamento de 429 ou entrega incerta. Vinte testes do agente e vinte e oito do backend passaram.
+- O usuário confirmou em 30/11/2026 a chegada de um alerta de queda e um de recuperação no Telegram. O emissor registrou `sent` para os dois eventos fictícios. A Fase 5 foi concluída no protótipo local.
+
+## Fase 6 — Modelo e isolamento no banco
+
+- Schema PostgreSQL implementado para empresas, sites, usuários, associações, agentes e dispositivos. O ensaio com duas empresas confirmou consultas isoladas, escrita cruzada bloqueada, vínculo cruzado rejeitado e acesso negado sem empresa associada.
+- Duas conexões independentes autenticaram por SCRAM. A senha de uma empresa foi rejeitada no login da outra. Vinte testes do agente e trinta testes do backend SQLite passaram.
+- O teste usou PostgreSQL 16.15 extraído em `/tmp`, sem instalação global ou serviço persistente. O plano de migração está em `docs/ARCHITECTURE.md`.
+
+## Próximo incremento da Fase 6
+
+Integrar autenticação HTTP, papéis e revogação ao escopo do PostgreSQL e testar acesso cruzado pela API. Depois implementar migração ensaiada, auditoria, limites, backup e restauração antes do piloto.
