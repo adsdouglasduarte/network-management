@@ -12,6 +12,9 @@ const loading = ref(false)
 const error = ref('')
 const updatedAt = ref<Date | null>(null)
 let request: AbortController | undefined
+const requestedRefresh = Number(import.meta.env.VITE_MONITOR_REFRESH_SECONDS)
+const refreshMilliseconds = Number.isInteger(requestedRefresh) && requestedRefresh >= 1 && requestedRefresh <= 60
+  ? requestedRefresh * 1000 : 30000
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 
 const filters: { status: DeviceStatus | 'all'; label: string }[] = [
@@ -85,7 +88,7 @@ async function refresh() {
 
 onMounted(() => {
   void refresh()
-  refreshTimer = setInterval(() => void refresh(), 30000)
+  refreshTimer = setInterval(() => void refresh(), refreshMilliseconds)
 })
 onUnmounted(() => {
   clearInterval(refreshTimer)

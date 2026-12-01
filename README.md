@@ -338,7 +338,7 @@ MONITOR_PG_BIN=/usr/lib/postgresql/16/bin MONITOR_PG_TEST_DASHBOARD=1 \
 
 O ensaio usa duas instâncias descartáveis. Confere dispositivos, incidentes e alertas pelo PostgreSQL, simula o Telegram, testa retenção e limite de requisições, gera o backup e restaura dados e papéis em outra instância. O teste do Vite pode ser omitido deixando `MONITOR_PG_TEST_DASHBOARD` sem valor.
 
-Para experimentar com uma instância preparada, aplique as migrações em ordem: `schema.sql`, `http_sessions.sql`, `agent_heartbeat.sql`, `agent_ingestion.sql`, `event_receipts.sql` e `operations.sql`. Inicie a API em um terminal com as conexões de serviço configuradas:
+Para experimentar com uma instância preparada, aplique as migrações em ordem: `schema.sql`, `http_sessions.sql`, `agent_heartbeat.sql`, `agent_ingestion.sql`, `event_receipts.sql`, `operations.sql` e `telegram_rebind.sql`. Inicie a API em um terminal com as conexões de serviço configuradas:
 
 ```sh
 .venv/bin/python -m uvicorn backend.pg_api:create_app --factory --host 127.0.0.1 --port 8001
@@ -375,7 +375,7 @@ monitor_state=${XDG_STATE_HOME:-$HOME/.local/state}/monitor-de-rede
 python3 -m agent --db "$monitor_state/agent.sqlite3" add Notebook 127.0.0.1
 ```
 
-Em `$monitor_config/agent.json`, cole os IDs retornados em `device_ids`. Defina `protocol` como `icmp` ou `tcp`. Para TCP, inclua `tcp_port`, uma porta conhecida do dispositivo. A porta local da API é configurável por `api_port` (8000 no protótipo SQLite e 8001 no PostgreSQL experimental). Grave o token provisionado em um arquivo privado:
+Em `$monitor_config/agent.json`, cole os IDs retornados em `device_ids`. Defina `protocol` como `icmp` ou `tcp`. Para TCP, inclua `tcp_port`, uma porta conhecida do dispositivo. Use `failure_threshold` e `recovery_threshold` para ajustar quantas sondagens consecutivas confirmam a queda e a recuperação. Os valores padrão são 3 e 2. A porta local da API é configurável por `api_port` (8000 no protótipo SQLite e 8001 no PostgreSQL experimental). Grave o token provisionado em um arquivo privado:
 
 ```sh
 (
@@ -415,6 +415,42 @@ systemd-analyze --recursive-errors=yes verify "$monitor_stage"/systemd/system/mo
 Em uma máquina de piloto autorizada, o operador prepara uma conta Linux dedicada, existente e sem privilégios de root, e instala com `scripts/install-agent.py install --system-user NOME_DA_CONTA` usando permissão administrativa. A instalação usa `/usr/local/lib/monitor-de-rede`, `/etc/monitor-de-rede` e `/var/lib/monitor-de-rede`. Configure o JSON e o banco nesses caminhos. O token em `/etc/monitor-de-rede/token` deve pertencer à conta do serviço, com modo 0600 ou 0400. Após a configuração, o operador usa `systemctl daemon-reload` e `systemctl enable --now monitor-de-rede.target`. Use `journalctl -u monitor-de-rede-sync.service` para diagnóstico da unidade de sistema.
 
 Antes do piloto, confirme em uma máquina autorizada que a instalação sobe após o boot e continua coletando sem login de usuário. Use uma única instalação ativa para o mesmo agente.
+
+### Validar a sondagem antes do login
+
+Em um notebook autorizado sem configuração de sistema existente, execute no terminal local:
+
+```sh
+sudo bash scripts/prepare-agent-boot-test.sh
+```
+
+O ensaio cria uma conta de serviço se necessário e habilita apenas a sondagem de `127.0.0.1` após confirmar que o dispositivo ficou online. Ele não agenda a reinicialização. Salve seu trabalho, reinicie, aguarde cerca de 20 segundos na tela de login e consulte o journal após entrar:
+
+```sh
+sudo journalctl -b -u monitor-de-rede-probe.service --no-pager -n 30
+```
+
+Para retirar a configuração de boot do ensaio, execute `sudo systemctl disable --now monitor-de-rede-probe.service`. A preparação não ativa o heartbeat nem a sincronização.
+
+### Reproduzir o ensaio ponta a ponta
+
+Com PostgreSQL 16, OpenSSL e as dependências da API instalados, execute:
+
+```sh
+MONITOR_PG_BIN=/usr/lib/postgresql/16/bin bash backend/postgres/check-local.sh --pilot
+```
+
+O ensaio prepara o agente Linux em `/tmp`, inicia o PostgreSQL por socket Unix e a API HTTPS em loopback. Um serviço TCP fictício responde, para durante a interrupção da API e volta depois da reconexão. O teste confere a fila local, os três estados gravados, o snapshot final e o par de alertas pendentes no PostgreSQL. Os processos e as credenciais descartáveis são removidos ao terminar.
+
+### Validar o Telegram pelo PostgreSQL
+
+Abra um terminal interativo na raiz do projeto:
+
+```sh
+bash backend/postgres/check-local.sh --telegram
+```
+
+O ensaio cria um PostgreSQL temporário e, se necessário no Linux Mint, extrai os pacotes oficiais em `/tmp` sem instalar serviço. Cole o token no prompt oculto e confirme o chat privado. O teste envia uma queda e uma recuperação fictícias identificadas por `[TESTE PostgreSQL]`. Acrescente `--chat-id ID_DO_CHAT` se a busca pelo `/start` não localizar o chat. A API e o banco em uso ficam fora do ensaio.
 
 ## Documentação
 

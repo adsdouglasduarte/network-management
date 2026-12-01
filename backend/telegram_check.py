@@ -86,7 +86,7 @@ def run_trial(destination: TelegramDestination) -> tuple[int | None, int | None]
         return (message_ids[0], message_ids[1] if len(message_ids) > 1 else None)
 
 
-def main() -> None:
+def main(trial=run_trial) -> None:
     parser = argparse.ArgumentParser(description="Testar uma queda e recuperação fictícias no Telegram")
     parser.add_argument("--chat-id", type=int, help="ID positivo de um chat privado autorizado")
     args = parser.parse_args()
@@ -114,7 +114,7 @@ def main() -> None:
         if confirm.strip().upper() != "SIM":
             print("Teste cancelado.")
             return
-        outage, recovery = run_trial(TelegramDestination(token, chat_id))
+        outage, recovery = trial(TelegramDestination(token, chat_id))
         if outage is None or recovery is None:
             parser.exit(1, "O teste não confirmou as duas entregas. Confira o chat antes de repetir.\n")
         print(f"Telegram confirmou a queda (mensagem {outage}) e a recuperação (mensagem {recovery}).")

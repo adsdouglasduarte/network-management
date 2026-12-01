@@ -16,6 +16,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [[ "${1:-}" == --telegram && ! -x "$pg_bin/initdb" ]]; then
+  (
+    cd -- "$trial_dir"
+    apt-get download postgresql-16 postgresql-client-16
+    for package in ./*.deb; do dpkg-deb -x "$package" extracted; done
+  )
+  pg_bin="$trial_dir/extracted/usr/lib/postgresql/16/bin"
+fi
+
 mkdir "$trial_dir/socket"
 "$pg_bin/initdb" -D "$trial_dir/data" --no-locale --encoding=UTF8 \
   --auth-local=trust --auth-host=reject --username=monitor_test_admin >/dev/null
@@ -38,15 +47,25 @@ if PGPASSWORD="$MONITOR_PG_TEST_PASSWORD_A" "${client[@]}" -U monitor_test_b -d 
 fi
 printf 'Logins SCRAM separados e rejeição de senha cruzada confirmados.\n'
 
-if [[ "${1:-}" == --http || "${1:-}" == --operations ]]; then
+if [[ "${1:-}" == --http || "${1:-}" == --operations || "${1:-}" == --pilot || "${1:-}" == --telegram ]]; then
   "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/agent_heartbeat.sql"
   "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/agent_ingestion.sql"
   "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/event_receipts.sql"
   "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/http_sessions.sql"
   "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/operations.sql"
+  "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/telegram_rebind.sql"
+  test_pattern='test_http*.py'
+  if [[ "${1:-}" == --pilot ]]; then
+    test_pattern='test_pilot.py'
+  fi
   (
     cd -- "$schema_dir/../.."
-    MONITOR_PG_TEST_SOCKET="$trial_dir/socket"       "${MONITOR_PG_PYTHON:-.venv/bin/python}" -m unittest discover -s backend/postgres -p 'test_http*.py' -v
+    export MONITOR_PG_TEST_SOCKET="$trial_dir/socket"
+    if [[ "${1:-}" == --telegram ]]; then
+      "${MONITOR_PG_PYTHON:-.venv/bin/python}" -m backend.pg_telegram_check "${@:2}"
+    else
+      "${MONITOR_PG_PYTHON:-.venv/bin/python}" -m unittest discover -s backend/postgres -p "$test_pattern" -v
+    fi
   )
 fi
 

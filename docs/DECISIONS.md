@@ -85,3 +85,5 @@ Usar uma configuração explícita por site para o proxy do dashboard PostgreSQL
 Instalar o agente Linux por usuário e usar o alvo systemd para reunir os três processos existentes. Separar configuração e dados dos arquivos da versão permite atualizar ou remover o programa preservando o estado local. O ensaio usou Python 3.12.3 e systemd 255 do Linux Mint.
 
 Usar o transporte HTTPS da biblioteca padrão para destinos remotos, exigindo validação de identidade e aceitando uma CA privada explícita. Preparar uma instalação de sistema com conta dedicada para operar sem login, preservando a opção por usuário no desenvolvimento.
+
+Usar um ensaio local reproduzível como referência antes de instalar no estabelecimento. O ensaio combina o lançador empacotado, a API PostgreSQL e transporte HTTPS real, com interrupção de serviço e coleta em loopback.

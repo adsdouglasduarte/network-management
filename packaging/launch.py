@@ -27,7 +27,7 @@ def read_token(path: Path) -> str:
 
 
 def cli_arguments(mode: str, config: object, database: Path, config_dir: Path) -> list[str]:
-    allowed = {"device_ids", "protocol", "tcp_port", "api_port", "api_host", "api_ca_file", "interval_seconds"}
+    allowed = {"device_ids", "protocol", "tcp_port", "api_port", "api_host", "api_ca_file", "interval_seconds", "failure_threshold", "recovery_threshold"}
     if not isinstance(config, dict) or set(config) - allowed:
         raise ValueError("Configuração inválida em agent.json.")
     interval = config.get("interval_seconds", 60)
@@ -53,6 +53,11 @@ def cli_arguments(mode: str, config: object, database: Path, config_dir: Path) -
     if not isinstance(ids, list) or not ids or not all(isinstance(value, str) for value in ids):
         raise ValueError("Configure pelo menos um ID de dispositivo autorizado em device_ids.")
     args.extend(dict.fromkeys(str(UUID(value)) for value in ids))
+    for field, default in (("failure_threshold", 3), ("recovery_threshold", 2)):
+        value = config.get(field, default)
+        if type(value) is not int or not 1 <= value <= 2**63 - 1:
+            raise ValueError(f"{field} deve ser um inteiro positivo.")
+        args.extend(["--" + field.replace("_", "-"), str(value)])
     protocol = config.get("protocol", "icmp")
     if protocol == "tcp":
         args.extend(["--tcp-port", str(checked_port(config.get("tcp_port"), "tcp_port"))])

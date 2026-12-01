@@ -18,6 +18,10 @@ SEND_TIMEOUT = 10
 CLAIM_TIMEOUT = timedelta(seconds=60)
 
 
+def valid_bot_token(token: str) -> bool:
+    return re.fullmatch(r"[0-9]{1,16}:[A-Za-z0-9_-]{20,100}", token) is not None
+
+
 @dataclass(frozen=True)
 class TelegramDestination:
     token: str = field(repr=False)
@@ -27,7 +31,7 @@ class TelegramDestination:
     def from_environment(cls):
         token = os.environ.get("MONITOR_TELEGRAM_BOT_TOKEN", "")
         chat_id = os.environ.get("MONITOR_TELEGRAM_CHAT_ID", "")
-        if not re.fullmatch(r"[0-9]{1,16}:[A-Za-z0-9_-]{20,100}", token):
+        if not valid_bot_token(token):
             raise ValueError("Configure MONITOR_TELEGRAM_BOT_TOKEN.")
         if not re.fullmatch(r"-?[0-9]{1,16}", chat_id) or not 0 < abs(int(chat_id)) < 2**52:
             raise ValueError("Configure MONITOR_TELEGRAM_CHAT_ID com o ID numérico do chat.")
@@ -44,6 +48,7 @@ class DeliveryResult:
     status: str
     message_id: int | None = None
     retry_after: int | None = None
+    http_status: int | None = None
 
 
 def send_message(destination: TelegramDestination, text: str) -> DeliveryResult:
@@ -64,7 +69,7 @@ def send_message(destination: TelegramDestination, text: str) -> DeliveryResult:
         )
         response = connection.getresponse()
         if response.status not in (200, 429):
-            return DeliveryResult("rejected" if 400 <= response.status < 500 else "uncertain")
+            return DeliveryResult("rejected" if 400 <= response.status < 500 else "uncertain", http_status=response.status)
         raw = response.read(32769)
         if len(raw) > 32768:
             return DeliveryResult("uncertain")

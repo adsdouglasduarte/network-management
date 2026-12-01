@@ -289,6 +289,15 @@ class PostgresHTTPTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(deliver(self.dsns[self.a], self.a, agent, destination))
             self.assertEqual(sender.call_count, 2)
 
+        corrected_destination = TelegramDestination(destination.token, 11)
+        with psycopg.connect(self.dsns[self.a]) as connection:
+            with self.assertRaisesRegex(ValueError, "Confirme a troca"):
+                activate(connection, self.a, agent, corrected_destination)
+            activate(connection, self.a, agent, corrected_destination, rebind=True)
+        with self.assertRaisesRegex(ValueError, "O destino mudou"):
+            deliver(self.dsns[self.a], self.a, agent, destination)
+        self.assertIsNone(deliver(self.dsns[self.a], self.a, agent, corrected_destination))
+
         with psycopg.connect(self.admin) as connection:
             self.assertIsNotNone(set_silence(connection, self.a, device, 5))
         suppressed = {**events[0], "event_id": str(uuid4()), "observed_at": datetime.now(timezone.utc).isoformat()}

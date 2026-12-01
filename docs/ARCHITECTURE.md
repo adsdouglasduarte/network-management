@@ -164,3 +164,5 @@ O ensaio exporta papéis sem senhas e um dump de dados e schema, restaura em out
 ## Empacotamento Linux
 
 A instalação por usuário separa a versão do código, a configuração e o SQLite em diretórios XDG. O instalador prepara uma versão pelo hash dos arquivos e troca o link ativo de forma atômica. Um alvo systemd agrupa sondagens, heartbeat e sincronização em processos independentes. O lançador lê configuração JSON, usa o banco instalado e rejeita o token se o arquivo tiver permissões além de 0600 ou 0400. O journal registra diagnósticos sem o token. O modo local usa a API em loopback. Com host remoto configurado, o transporte usa HTTPS com validação de certificado e nome, e a fila aguarda confirmação mesmo após indisponibilidade. O instalador também prepara unidades para o gerenciador systemd do sistema, com uma conta Linux sem privilégios e configuração e banco fora do código.
+
+O ensaio `check-local.sh --pilot` exercita o artefato instalado contra a API PostgreSQL por HTTPS. A API pode parar sem interromper a coleta local. Os eventos ficam no SQLite até a confirmação do servidor. A validação usa loopback, certificado descartável e um dispositivo fictício.

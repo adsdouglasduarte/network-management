@@ -155,4 +155,27 @@ Registrar separadamente o relato de incidentes, as estimativas de impacto e a di
 
 - O agente conecta a destinos remotos por HTTPS validado. Ensaio local com certificado descartável aceitou a cadeia confiável, rejeitou CA desconhecida e nome divergente, preservou a fila durante a indisponibilidade e sincronizou após a volta. Vinte e quatro testes do agente passaram.
 - Unidades de sistema com conta não privilegiada passaram por instalação e validação estática em diretório descartável. A tentativa de iniciar uma unidade no gerenciador de sistema exigiu autenticação administrativa. O perfil testado não tem linger habilitado e sua configuração foi preservada.
-- Próximo passo: ensaiar o boot sem login em uma máquina autorizada com acesso administrativo e validar a API HTTPS de teste. O piloto também depende de estabelecimento autorizado e acompanhamento definido.
+
+## Fase 7 — Ensaio ponta a ponta
+
+- O agente instalado em diretório temporário usou a API PostgreSQL real por HTTPS em loopback. Na interrupção, a queda ficou na fila local. Ao religar a API, a fila foi confirmada e esvaziada. O PostgreSQL guardou a sequência disponível, sem resposta e recuperado, o snapshot final e dois alertas pendentes.
+- Boot sem login validado no notebook em 30/11/2026. O serviço de sistema iniciou e registrou uma sondagem bem-sucedida em loopback às 23:36:05, antes da abertura da sessão gráfica às 23:36:07 (horário local). O ensaio de boot cobriu somente a sondagem.
+- Telegram via PostgreSQL validado em 30/11/2026. O usuário confirmou o recebimento dos dois alertas fictícios no chat autorizado, queda às 23:40 e recuperação às 23:41 (horário local). O ensaio usou um banco descartável.
+- Ambiente persistente do piloto local preparado no notebook com PostgreSQL, API e dashboard em loopback. Na primeira referência após conciliar o cadastro, seis dispositivos tinham observações, cinco estavam disponíveis e um estava sem resposta, com incidente em aberto.
+- No piloto local, o usuário escolheu confirmar queda e recuperação na primeira sondagem correspondente, mantendo a coleta a cada 60 s. A fila verifica envio a cada segundo quando ociosa e a GUI consulta a API a cada 5 s. O Telegram do piloto retornou HTTP 403 para um destino diferente do chat validado no ensaio. Foi preparada a troca explícita do destino para alertas novos. Em 01/12/2026, queda e recuperação de um dispositivo real foram recebidas no Telegram às 00:25 e 00:26 (horário local). O PostgreSQL confirmou as duas entregas com estado `sent`.
+- Após um reboot do notebook, o banco persistente conservou o cadastro, mas os processos temporários e os binários PostgreSQL em /tmp ficaram indisponíveis. A GUI foi restaurada e um serviço systemd de usuário foi habilitado para iniciar PostgreSQL, API, coletor e Vite no próximo login. Um reinício do próprio serviço confirmou a retomada com os seis dispositivos e suas observações.
+- Em 01/12/2026, o usuário confirmou que o painel voltou após reiniciar o notebook e entrar no Linux. O emissor do Telegram ficou desligado nesse ensaio e continua com ativação manual. Antes de um piloto externo, confirmar o estabelecimento autorizado e a disponibilidade do endpoint HTTPS nesse ambiente.
+
+## Plano de piloto de 30 dias
+
+1. Confirmar o estabelecimento, os equipamentos autorizados, o responsável técnico e o canal de suporte. Definir a janela de manutenção e a forma de suspender a coleta usando o serviço Linux.
+2. Antes de começar, validar a inicialização sem login, a conexão HTTPS, o isolamento e uma restauração da instância autorizada. Registrar uma referência inicial com três dispositivos e revisar os alertas gerados.
+3. Durante 30 dias, registrar horas monitoradas, incidentes confirmados, alertas úteis, falsos positivos, tempo até diagnóstico e esforço de suporte. Ao encerrar, revisar com o responsável a utilidade, a disposição a pagar e a decisão de continuar, ajustar ou parar.
+
+A contagem dos 30 dias ainda não começou. O ensaio local antecede o piloto externo.
+
+## Pendência após o piloto — Dispositivos com DHCP
+
+- Hoje, o agente sonda o IP cadastrado. Uma troca de IP por DHCP pode deixar o cadastro desatualizado ou fazer outro aparelho responder no endereço antigo.
+- Investigar a redescoberta por MAC quando disponível na rede local e atualizar o IP mantendo o UUID, o nome e o histórico. Tratar MAC aleatório, mudança de interface e correspondência ambígua com confirmação manual.
+- Critério de aceite futuro: testar troca e reutilização de IP por DHCP sem atribuir a disponibilidade ou o histórico de um aparelho a outro. Sem alteração no piloto atual.
