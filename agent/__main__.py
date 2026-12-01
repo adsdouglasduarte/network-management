@@ -12,6 +12,7 @@ from .discovery import discover
 from .heartbeat import heartbeat_loop
 from .monitor import monitor
 from .sync import sync_events
+from .transport import RemoteAPI
 from .storage import (
     add_device, list_devices, open_database, pending_count, pending_snapshot_count, save_observation,
 )
@@ -87,30 +88,36 @@ def main() -> None:
     diagnosis.add_argument("--dns-name", type=host_name, help="domínio autorizado para consulta")
     diagnosis.add_argument("--timeout", type=seconds, default=2, help="timeout em segundos")
     heartbeat = commands.add_parser("heartbeat", help="enviar heartbeat à API local")
-    heartbeat.add_argument("--port", type=tcp_port, default=8000, help="porta da API em 127.0.0.1")
+    heartbeat.add_argument("--port", type=tcp_port, help="porta da API (8000 local ou 443 HTTPS)")
     heartbeat.add_argument("--timeout", type=seconds, default=2, help="timeout de socket em segundos")
     heartbeat.add_argument("--interval", type=seconds, default=60, help="intervalo em segundos")
     heartbeat.add_argument("--once", action="store_true", help="tentar enviar uma única vez")
     sync = commands.add_parser("sync", help="enviar os eventos pendentes à API local")
-    sync.add_argument("--port", type=tcp_port, default=8000)
+    sync.add_argument("--port", type=tcp_port, help="porta da API (8000 local ou 443 HTTPS)")
     sync.add_argument("--timeout", type=seconds, default=2)
     sync.add_argument("--interval", type=seconds, default=60, help="espera quando a fila está vazia")
     sync.add_argument("--once", action="store_true", help="esvaziar a fila ou sair no primeiro erro")
+    for command in (heartbeat, sync):
+        command.add_argument("--api-host", help="host autorizado da API remota; sempre usa HTTPS")
+        command.add_argument("--ca-file", type=Path, help="CA privada em PEM, quando necessária")
     commands.add_parser("queue", help="informar quantos eventos aguardam confirmação")
     args = parser.parse_args()
 
     try:
+        if args.command in ("sync", "heartbeat"):
+            remote = RemoteAPI.from_settings(args.api_host, args.ca_file)
+            port = args.port or (443 if remote else 8000)
         if args.command == "sync":
             if not sync_events(
-                args.db, args.port, os.environ.get("MONITOR_AGENT_TOKEN", ""),
-                args.timeout, args.interval, args.once,
+                args.db, port, os.environ.get("MONITOR_AGENT_TOKEN", ""),
+                args.timeout, args.interval, args.once, remote=remote,
             ):
                 parser.exit(1)
             return
         if args.command == "heartbeat":
             if not heartbeat_loop(
-                args.port, os.environ.get("MONITOR_AGENT_TOKEN", ""),
-                args.timeout, args.interval, args.once,
+                port, os.environ.get("MONITOR_AGENT_TOKEN", ""),
+                args.timeout, args.interval, args.once, remote=remote,
             ):
                 parser.exit(1)
             return

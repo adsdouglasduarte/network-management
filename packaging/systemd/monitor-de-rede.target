@@ -1,0 +1,7 @@
+# Gerenciado pelo instalador do Monitor de rede.
+[Unit]
+Description=Monitor de rede local
+Wants=monitor-de-rede-probe.service monitor-de-rede-heartbeat.service monitor-de-rede-sync.service
+
+[Install]
+WantedBy=default.target

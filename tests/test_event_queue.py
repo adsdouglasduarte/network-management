@@ -63,7 +63,7 @@ class EventQueueTest(unittest.TestCase):
         with open_database(self.path) as connection:
             first = pending_snapshots(connection)[0]
 
-        def acknowledge_while_probing(*args):
+        def acknowledge_while_probing(*args, **_kwargs):
             self.assertEqual(args[1], "/v1/agents/snapshots")
             self.assertNotIn("revision", args[2]["snapshots"][0])
             with open_database(self.path) as connection:

@@ -266,6 +266,156 @@ MONITOR_PG_BIN=/usr/lib/postgresql/16/bin bash backend/postgres/check-local.sh
 
 O script cria uma instância descartável em `/tmp`, usa um socket Unix privado, testa dois logins SCRAM e encerra a instância. O dashboard continua usando o backend SQLite enquanto a integração com PostgreSQL e a migração estão em desenvolvimento.
 
+### Testar as sessões HTTP no PostgreSQL
+
+Instale o driver no ambiente virtual e repita o teste em uma instância descartável:
+
+```sh
+.venv/bin/python -m pip install -r backend/requirements-postgres.txt
+MONITOR_PG_BIN=/usr/lib/postgresql/16/bin bash backend/postgres/check-local.sh --http
+```
+
+O teste cobre as rotas de consulta por site e de cadastro por agente, com credenciais separadas para duas empresas. O módulo experimental `backend.pg_api:create_app` usa `MONITOR_PG_TENANT_CONNECTIONS`, um objeto JSON que associa UUIDs de empresas às conexões privadas de serviço. Em uma instância já preparada, aplique `backend/postgres/http_sessions.sql` depois de `schema.sql`. O operador pode usar `python -m backend.pg_sessions issue` e `revoke` com `MONITOR_PG_ADMIN_DSN` no terminal administrativo. Use `--help` para ver os argumentos. O servidor da API usa apenas as conexões restritas. Mantenha as conexões e os tokens fora do Git.
+
+### Ensaiar a migração do SQLite
+
+A suíte cria dois bancos descartáveis e testa simulação, gravação, reexecução e rollback:
+
+```sh
+MONITOR_PG_BIN=/usr/lib/postgresql/16/bin bash backend/postgres/check-local.sh --migration
+```
+
+Para montar outra simulação, use uma cópia consistente do **SQLite central**, o schema PostgreSQL aplicado e empresas e sites previamente cadastrados. Mantenha a cópia e o mapa fora do Git. O mapa deve ter uma entrada por agente:
+
+```json
+{
+  "30000000-0000-0000-0000-000000000001": {
+    "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "site_id": "20000000-0000-0000-0000-000000000001"
+  }
+}
+```
+
+Defina `MONITOR_PG_ADMIN_DSN` no terminal administrativo. Por padrão, o comando executa a transação para validar o resultado e faz rollback:
+
+```sh
+.venv/bin/python -m backend.pg_migrate --sqlite /caminho/copia.sqlite3 --mapping /caminho/mapa.json
+```
+
+A opção `--apply` grava no destino. O relatório informa totais por empresa e site. A importação básica inclui agentes, vínculos e dispositivos. Para incluir eventos, snapshots e recibos de expiração, aplique `agent_ingestion.sql` e `event_receipts.sql` no destino e acrescente `--history`. Credenciais operacionais são emitidas separadamente. Use primeiro a simulação em um banco descartável.
+
+### Testar o heartbeat no PostgreSQL
+
+O ensaio `check-local.sh --http` aplica também `backend/postgres/agent_heartbeat.sql`. Em uma instância preparada, use o terminal administrativo com `MONITOR_PG_ADMIN_DSN`:
+
+```sh
+.venv/bin/python -m backend.pg_agents rotate ID_DA_EMPRESA ID_DO_AGENTE
+```
+
+Com a API PostgreSQL experimental em localhost, cole a credencial no prompt:
+
+```sh
+read -rs -p 'Token do agente: ' monitor_agent_token
+printf '\n'
+MONITOR_AGENT_TOKEN="$monitor_agent_token" python3 -m agent heartbeat --port 8000 --once
+unset monitor_agent_token
+```
+
+`rotate` emite um token para um agente existente e invalida o anterior. Use `revoke` com os mesmos IDs para revogar o agente. Mantenha a saída com a credencial fora do Git.
+
+### Testar a ingestão no PostgreSQL
+
+O ensaio `check-local.sh --http` também aplica `backend/postgres/agent_ingestion.sql` e verifica eventos e snapshots com duas empresas fictícias. Em uma instância preparada, aplique a migração após `agent_heartbeat.sql`. Com os dispositivos vinculados ao agente no PostgreSQL e a API experimental em localhost, use o token PostgreSQL com `agent sync --port 8000 --once`, da mesma forma que no ensaio SQLite. O teste automatizado usa dados descartáveis.
+
+### Ensaiar a operação e a restauração
+
+Com o driver instalado e as dependências do frontend disponíveis, execute em um ambiente local com as portas 8001 e 5177 livres:
+
+```sh
+MONITOR_PG_BIN=/usr/lib/postgresql/16/bin MONITOR_PG_TEST_DASHBOARD=1 \
+  bash backend/postgres/check-local.sh --operations
+```
+
+O ensaio usa duas instâncias descartáveis. Confere dispositivos, incidentes e alertas pelo PostgreSQL, simula o Telegram, testa retenção e limite de requisições, gera o backup e restaura dados e papéis em outra instância. O teste do Vite pode ser omitido deixando `MONITOR_PG_TEST_DASHBOARD` sem valor.
+
+Para experimentar com uma instância preparada, aplique as migrações em ordem: `schema.sql`, `http_sessions.sql`, `agent_heartbeat.sql`, `agent_ingestion.sql`, `event_receipts.sql` e `operations.sql`. Inicie a API em um terminal com as conexões de serviço configuradas:
+
+```sh
+.venv/bin/python -m uvicorn backend.pg_api:create_app --factory --host 127.0.0.1 --port 8001
+```
+
+Em outro terminal, informe o site e uma sessão de leitura emitida para a empresa desse site. O Vite guarda a sessão no servidor:
+
+```sh
+read -r -p 'ID do site: ' monitor_pg_site
+read -rs -p 'Sessão de leitura: ' monitor_pg_read_token
+printf '\n'
+MONITOR_DASHBOARD_PG_SITE="$monitor_pg_site" MONITOR_API_READ_TOKEN="$monitor_pg_read_token" \
+  npm --prefix frontend run dev
+unset monitor_pg_site monitor_pg_read_token
+```
+
+O operador pode aplicar uma pausa com `python -m backend.pg_alerts ID_EMPRESA ID_DISPOSITIVO --minutes 30`, ou executar a retenção a cada hora com `python -m backend.pg_retention --loop`, usando `MONITOR_PG_ADMIN_DSN` no terminal administrativo. O emissor opcional `python -m backend.pg_telegram ID_EMPRESA ID_AGENTE` usa uma conexão de serviço restrita, o token do bot e um chat autorizado. Para backups externos ao ensaio, proteja o dump, guarde a definição dos papéis separadamente e reprovisione as senhas antes de validar o acesso na instância restaurada.
+
+## Instalar o agente como serviço Linux
+
+O instalador usa Python 3 e instala no perfil atual, sem sudo. Em um primeiro ensaio, prepare um diretório descartável e valide as unidades:
+
+```sh
+monitor_stage=$(mktemp -d)
+python3 scripts/install-agent.py install --root "$monitor_stage"
+systemd-analyze --user verify "$monitor_stage"/config/systemd/user/monitor-de-rede*
+```
+
+Para instalar no seu perfil, execute `python3 scripts/install-agent.py install`. O instalador usa os caminhos XDG do terminal, ou `~/.config`, `~/.local/share` e `~/.local/state`. Na raiz do repositório, use o banco instalado para cadastrar um destino autorizado. O exemplo usa loopback:
+
+```sh
+monitor_config=${XDG_CONFIG_HOME:-$HOME/.config}/monitor-de-rede
+monitor_state=${XDG_STATE_HOME:-$HOME/.local/state}/monitor-de-rede
+python3 -m agent --db "$monitor_state/agent.sqlite3" add Notebook 127.0.0.1
+```
+
+Em `$monitor_config/agent.json`, cole os IDs retornados em `device_ids`. Defina `protocol` como `icmp` ou `tcp`. Para TCP, inclua `tcp_port`, uma porta conhecida do dispositivo. A porta local da API é configurável por `api_port` (8000 no protótipo SQLite e 8001 no PostgreSQL experimental). Grave o token provisionado em um arquivo privado:
+
+```sh
+(
+  umask 077
+  read -rs -p 'Token do agente: ' monitor_agent_token
+  printf '\n'
+  touch "$monitor_config/token" &&
+    chmod 600 "$monitor_config/token" &&
+    printf '%s\n' "$monitor_agent_token" > "$monitor_config/token"
+)
+systemctl --user daemon-reload
+systemctl --user enable --now monitor-de-rede.target
+systemctl --user status monitor-de-rede-probe.service monitor-de-rede-heartbeat.service monitor-de-rede-sync.service
+journalctl --user -u monitor-de-rede-sync.service -n 40 --no-pager
+```
+
+Para atualizar, execute o instalador novamente e use `systemctl --user daemon-reload` e `systemctl --user restart monitor-de-rede.target`. Para remover, use `systemctl --user disable --now monitor-de-rede.target`, `python3 scripts/install-agent.py uninstall` e `systemctl --user daemon-reload`. A atualização e a remoção preservam o banco, a configuração e o token.
+
+Essa instalação usa o gerenciador systemd do usuário. Ela é adequada para desenvolvimento com a sessão aberta.
+
+### Conectar o agente por HTTPS
+
+Em `agent.json`, adicione `api_host` com o host autorizado e configure `api_port` como 443, ou como a porta HTTPS da sua API. Para uma CA privada, use `api_ca_file` com um caminho absoluto ou relativo ao diretório de configuração. Quando houver `api_host`, o agente usa HTTPS com verificação de certificado e de identidade do host. Sem `api_host`, usa HTTP apenas em `127.0.0.1`.
+
+Para verificar uma vez, use `python3 -m agent heartbeat --api-host HOST_AUTORIZADO --once` com a credencial carregada como nos exemplos locais. Acrescente `--ca-file CAMINHO_PEM` se a API usar uma CA privada. O comando `sync` aceita os mesmos parâmetros.
+
+### Preparar o serviço para subir no boot
+
+Valide as unidades de sistema sem ativá-las:
+
+```sh
+monitor_stage=$(mktemp -d)
+python3 scripts/install-agent.py install --root "$monitor_stage" --system-user "$(id -un)"
+systemd-analyze --recursive-errors=yes verify "$monitor_stage"/systemd/system/monitor-de-rede*
+```
+
+Em uma máquina de piloto autorizada, o operador prepara uma conta Linux dedicada, existente e sem privilégios de root, e instala com `scripts/install-agent.py install --system-user NOME_DA_CONTA` usando permissão administrativa. A instalação usa `/usr/local/lib/monitor-de-rede`, `/etc/monitor-de-rede` e `/var/lib/monitor-de-rede`. Configure o JSON e o banco nesses caminhos. O token em `/etc/monitor-de-rede/token` deve pertencer à conta do serviço, com modo 0600 ou 0400. Após a configuração, o operador usa `systemctl daemon-reload` e `systemctl enable --now monitor-de-rede.target`. Use `journalctl -u monitor-de-rede-sync.service` para diagnóstico da unidade de sistema.
+
+Antes do piloto, confirme em uma máquina autorizada que a instalação sobe após o boot e continua coletando sem login de usuário. Use uma única instalação ativa para o mesmo agente.
+
 ## Documentação
 
 - [Arquitetura, contratos e ameaças](docs/ARCHITECTURE.md)

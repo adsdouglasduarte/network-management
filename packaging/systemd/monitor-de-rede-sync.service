@@ -1,0 +1,14 @@
+# Gerenciado pelo instalador do Monitor de rede.
+[Unit]
+Description=Sincronização do Monitor de rede
+PartOf=monitor-de-rede.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=:/usr/bin/python3 -E @LAUNCH@ --config-dir @CONFIG@ --state-dir @STATE@ sync
+UMask=0077
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=1 78

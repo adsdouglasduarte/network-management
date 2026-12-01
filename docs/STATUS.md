@@ -110,6 +110,49 @@ Registrar separadamente o relato de incidentes, as estimativas de impacto e a di
 - Duas conexões independentes autenticaram por SCRAM. A senha de uma empresa foi rejeitada no login da outra. Vinte testes do agente e trinta testes do backend SQLite passaram.
 - O teste usou PostgreSQL 16.15 extraído em `/tmp`, sem instalação global ou serviço persistente. O plano de migração está em `docs/ARCHITECTURE.md`.
 
-## Próximo incremento da Fase 6
+## Fase 6 — Sessões HTTP e papéis
 
-Integrar autenticação HTTP, papéis e revogação ao escopo do PostgreSQL e testar acesso cruzado pela API. Depois implementar migração ensaiada, auditoria, limites, backup e restauração antes do piloto.
+- API PostgreSQL experimental com sessão emitida pelo operador, validade e revogação. Os papéis proprietário e técnico podem cadastrar dispositivos. O papel leitor pode consultá-los.
+- Três testes HTTP integrados ao PostgreSQL passaram com duas empresas fictícias. Confirmaram leitura e escrita próprias, bloqueio de acesso cruzado, restrição por papel e rejeição de sessões ausentes, forjadas, vencidas e revogadas.
+- A API operacional do dashboard permanece no SQLite. Login de usuário, revogação de tokens de agente no PostgreSQL, migração, auditoria, limites, backup e restauração seguem pendentes.
+
+## Fase 6 — Migração dos vínculos
+
+- CLI migra agentes e dispositivos de uma cópia SQLite com mapeamento de empresa e site explícito. A simulação é o padrão. O relatório apresenta totais conciliados por escopo.
+- Quatro testes PostgreSQL com dados sintéticos passaram. Confirmaram rollback, reexecução sem duplicatas, rejeição de vínculo cruzado, preservação de revogação e leitura de cadastro legado sem metadados. Nenhum banco em uso recebeu dados.
+- A migração de histórico, a troca da API operacional para PostgreSQL e a emissão e revogação dos tokens de agente no PostgreSQL ainda estão pendentes.
+
+## Fase 6 — Tokens de agente e heartbeat PostgreSQL
+
+- CLI administrativa emite e gira tokens de agentes ativos e permite revogá-los. A API experimental grava horário e versão pelo endpoint de heartbeat.
+- Quatro testes HTTP com PostgreSQL passaram. O heartbeat atualizou apenas o agente autenticado e recusou a credencial após rotação ou revogação.
+- O dashboard operacional continua no SQLite. Faltam ingestão e migração do histórico, auditoria, limites, backup e restauração.
+
+## Fase 6 — Ingestão PostgreSQL
+
+- Eventos e snapshots entram pela API experimental com autorização por agente e limites de lote. As tabelas de telemetria usam RLS e referências compostas.
+- Cinco testes HTTP com PostgreSQL passaram. A suíte confirmou reenvio concorrente sem duplicatas, conflito, rollback, rejeição de outro agente da mesma empresa, rejeição de outra empresa e snapshot fora de ordem.
+- O dashboard operacional continua no SQLite. A retenção central, os incidentes e os alertas ainda precisam ser integrados ao fluxo PostgreSQL.
+
+## Fase 6 — Migração do histórico
+
+- O modo `--history` migra eventos, snapshots e recibos de expiração. Cinco testes de migração e cinco testes HTTP com PostgreSQL descartável passaram.
+- Reexecução e reenvio preservam o histórico sem duplicatas. A confirmação de expiração mantém eventos removidos fora da lista ativa. Nenhum banco em uso recebeu dados.
+
+## Fase 6 — Operação e restauração
+
+- Dashboard conectado à API PostgreSQL pelo proxy local do Vite em ensaio sintético. Dispositivos, incidentes e alertas foram consultados com sessão restrita à empresa e ao site.
+- A ingestão PostgreSQL gera alertas e respeita pausa. O emissor Telegram foi validado com transporte simulado. O envio real do Telegram já foi validado no backend SQLite da Fase 5.
+- Retenção, auditoria de credenciais e cadastro, e cota de 120 requisições por minuto por agente verificadas. Backup restaurado em uma segunda instância e conciliado com a origem. Logins SCRAM restaurados preservaram o isolamento.
+- O dashboard em uso permanece no SQLite. A troca operacional com dados em uso e um teste real do Telegram via PostgreSQL seguem como validações de implantação. O acesso local à API PostgreSQL usa sessões emitidas pelo operador.
+
+## Fase 7 — Instalador e serviço Linux
+
+- Instalador por usuário com atualização por versão e remoção preservando configuração e banco. As unidades foram verificadas com systemd 255. Dois testes de empacotamento passaram junto com os outros vinte testes do agente.
+- Ensaio descartável com unidades transitórias e API fictícia em loopback. O systemd reiniciou a sondagem com novo PID, e o agente conservou o estado no SQLite, enviou heartbeat e esvaziou a fila de eventos e snapshots. A ativação persistente no perfil do usuário não foi exercitada.
+
+## Fase 7 — HTTPS e serviço de boot
+
+- O agente conecta a destinos remotos por HTTPS validado. Ensaio local com certificado descartável aceitou a cadeia confiável, rejeitou CA desconhecida e nome divergente, preservou a fila durante a indisponibilidade e sincronizou após a volta. Vinte e quatro testes do agente passaram.
+- Unidades de sistema com conta não privilegiada passaram por instalação e validação estática em diretório descartável. A tentativa de iniciar uma unidade no gerenciador de sistema exigiu autenticação administrativa. O perfil testado não tem linger habilitado e sua configuração foi preservada.
+- Próximo passo: ensaiar o boot sem login em uma máquina autorizada com acesso administrativo e validar a API HTTPS de teste. O piloto também depende de estabelecimento autorizado e acompanhamento definido.

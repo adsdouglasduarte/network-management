@@ -1,10 +1,13 @@
 import io
 import json
+import ssl
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from agent.heartbeat import AGENT_VERSION, heartbeat_loop, send_heartbeat
+
+from agent.transport import RemoteAPI
 
 TOKEN = "a" * 43
 
@@ -61,3 +64,18 @@ class HeartbeatClientTest(unittest.TestCase):
         sleep.assert_called_once_with(58)
         self.assertEqual(send.call_count, 2)
         self.assertNotIn(TOKEN, output.getvalue())
+
+
+    @patch("agent.transport.http.client.HTTPConnection")
+    @patch("agent.transport.http.client.HTTPSConnection")
+    def test_invalid_certificate_never_falls_back_to_http(self, https, http):
+        remote = RemoteAPI.from_settings("localhost", None)
+        https.return_value.request.side_effect = ssl.SSLCertVerificationError("invalid")
+        result = send_heartbeat(443, TOKEN, 2, remote=remote)
+        self.assertEqual(result, {
+            "result": "error", "code": "tls_certificate_error", "retryable": False,
+        })
+        https.assert_called_once_with("localhost", 443, timeout=2, context=remote.context)
+        self.assertTrue(remote.context.check_hostname)
+        self.assertEqual(remote.context.verify_mode, ssl.CERT_REQUIRED)
+        http.assert_not_called()

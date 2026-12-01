@@ -109,6 +109,10 @@ async def authenticated_json(request: Request, database: Path, limit: int) -> tu
     if not await run_in_threadpool(is_active, database, digest):
         raise invalid_credentials()
 
+    return digest, await read_json(request, limit)
+
+
+async def read_json(request: Request, limit: int) -> object:
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type != "application/json":
         raise RequestError(415, "unsupported_media_type", "Envie application/json")
@@ -118,7 +122,7 @@ async def authenticated_json(request: Request, database: Path, limit: int) -> tu
             if len(body) + len(chunk) > limit:
                 raise RequestError(413, "payload_too_large", f"Corpo excede {limit // 1024} KiB")
             body.extend(chunk)
-        return digest, json.loads(body.decode("utf-8"))
+        return json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError, ClientDisconnect) as exc:
         raise RequestError(400, "invalid_json", "JSON inválido") from exc
 

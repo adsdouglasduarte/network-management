@@ -123,12 +123,44 @@ O emissor respeita o intervalo informado pelo Telegram para respostas 429. Uma f
 
 ## Modelo PostgreSQL da Fase 6
 
-O schema `monitor` contém empresas, usuários, associações, sites, agentes e dispositivos. O acesso usa a identidade da sessão do banco e um vínculo de empresa administrado no servidor. RLS aplica o escopo às leituras e escritas. Chaves estrangeiras compostas impedem que um dispositivo aponte para site ou agente de outra empresa. O papel de acesso do protótipo não pode ler digests de credenciais ou editar os vínculos. Sessões HTTP e permissões de negócio por papel serão integradas em seguida. [Row Security Policies no PostgreSQL 16](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)
+O schema `monitor` contém empresas, usuários, associações, sites, agentes e dispositivos. O acesso usa a identidade da sessão do banco e um vínculo de empresa administrado no servidor. RLS aplica o escopo às leituras e escritas. Chaves estrangeiras compostas impedem que um dispositivo aponte para site ou agente de outra empresa. O papel de acesso do protótipo não pode ler digests de credenciais ou editar os vínculos. O primeiro recorte de sessões HTTP aplica permissões de leitura e cadastro de dispositivos por papel. [Row Security Policies no PostgreSQL 16](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)
 
-### Migração planejada do SQLite
+### Migração do SQLite
 
 1. Ler uma cópia consistente do SQLite central e preparar uma tabela de correspondência revisada de agente para empresa e site. Criar empresas, sites e contas de destino explicitamente. Bloquear a importação se faltar vínculo, houver UUID inválido ou uma referência não puder ser resolvida.
 2. Importar agentes e dispositivos em transação, preservando UUIDs e escopo. Reemitir credenciais dos agentes antes da troca, com validação de revogação e sem copiar tokens em texto. Vincular pessoas a empresas com papéis explícitos.
 3. Quando o modelo operacional estiver pronto, migrar eventos, snapshots, confirmações de expiração e estados de alertas preservando a idempotência. Conciliar contagens por agente e dispositivo, verificar referências e comparar amostras da leitura antiga e da nova. Manter o SQLite como referência até aprovar a troca e testar restauração em uma instância separada.
 
-O primeiro incremento verifica apenas o modelo e o acesso no PostgreSQL com dados sintéticos. A API existente não usa esse banco ainda.
+A CLI `backend.pg_migrate` implementa os passos de leitura e importação dos vínculos. Ela lê o SQLite em modo somente leitura, aplica a classificação explícita por agente, valida referências e concilia a quantidade de entidades. A simulação executa o mesmo caminho com rollback. A reexecução com os mesmos dados não duplica registros e divergências abortam a transação. Revogações da origem são preservadas, usando o instante da migração como registro porque o SQLite guarda apenas um indicador. Os agentes novos recebem um digest aleatório sem credencial correspondente. A emissão de credenciais operacionais e a importação de eventos, snapshots e alertas continuam previstas.
+
+A API PostgreSQL experimental é separada da API SQLite utilizada pelo dashboard. Um token de sessão inclui um UUID público para localizar a conexão de serviço configurada no servidor. A função do banco confere o digest, a validade, a revogação e o vínculo do usuário e devolve o escopo efetivo. O servidor usa esse escopo nas consultas, além da proteção RLS. A sessão fica em uma tabela protegida e o token é mostrado uma vez na emissão administrativa.
+
+`GET /v1/sites/{site_id}/devices` permite leitura aos três papéis. `POST /v1/sites/{site_id}/agents/{agent_id}/devices` exige `owner` ou `technician`. Site ou agente fora do escopo retorna 404. O incremento usa emissão administrativa de sessões e cobre apenas essas rotas. Login por senha de usuário e migração da operação continuam pendentes.
+
+### Heartbeat PostgreSQL
+
+A API experimental recebe `POST /v1/agents/heartbeat` com token individual e corpo de até 4 KiB. O prefixo do token seleciona a conexão de serviço. A função SQL verifica o digest, o escopo da conexão e a ausência de revogação na mesma atualização que grava a versão do agente e a hora do banco. A CLI administrativa gera ou gira credenciais de agentes ativos e permite revogá-los. A revogação não é revertida pela rotação.
+
+### Ingestão no PostgreSQL
+
+A API experimental recebe lotes de eventos e snapshots com os contratos da API original. A transação verifica o token e bloqueia a linha do agente até terminar, serializando envios desse agente com rotação e revogação. A verificação do vínculo e as chaves compostas limitam o dispositivo à empresa, ao site e ao agente associados. O RLS também limita as tabelas de telemetria à empresa da conexão.
+
+Reenviar o mesmo evento devolve confirmação sem inserir outra linha. Reutilizar o ID com conteúdo diferente retorna 409. Um dispositivo fora do escopo invalida o lote inteiro. Snapshots atrasados recebem confirmação sem substituir a observação mais nova. Eventos, snapshots e recibos de expiração podem ser importados em um ensaio separado. A retenção PostgreSQL é executada por um processo administrativo separado.
+
+### Migração do histórico
+
+O modo `--history` usa a mesma leitura consistente do SQLite e a mesma transação PostgreSQL para importar vínculos, eventos, snapshots e recibos de expiração. Eventos e seus resumos conservam as chaves originais. Reenviar um evento expirado retorna `expired_ids`; conteúdo divergente retorna 409. Se o destino já contém uma observação mais recente, o snapshot antigo não a substitui. A migração não inclui o corte de retenção, alertas ou tentativas de entrega.
+
+### Operação e restauração no PostgreSQL
+
+O proxy opcional do Vite usa a API PostgreSQL em loopback e resolve as rotas de dispositivo e incidente para um site configurado. A sessão permanece no processo do Vite. O navegador recebe o estado, os horários e a latência com os mesmos campos de leitura usados antes. O estado fica desconhecido após perda de heartbeat, e a leitura dos incidentes usa as transições por dispositivo.
+
+Alertas novos usam a ingestão autenticada e uma transação que vincula a recuperação à queda. A pausa por dispositivo preserva a telemetria. O emissor Telegram tem vínculo por agente, guarda tentativas, respeita a confirmação da queda e mantém resultados ambíguos para conferência. A limpeza horária mantém as transições de referência e grava recibos para evitar reintroduzir eventos expirados.
+
+A auditoria registra criação de dispositivo, emissão e revogação de sessão, rotação e revogação de agente. Guarda a identidade do usuário quando a ação é HTTP. Heartbeat, eventos e snapshots compartilham a cota de 120 requisições por minuto por agente, com HTTP 429 e `Retry-After`. As cotas e os limites de corpo são verificados no servidor.
+
+O ensaio exporta papéis sem senhas e um dump de dados e schema, restaura em outra instância, reinsere senhas descartáveis, compara as tabelas e repete a consulta isolada com logins SCRAM. A API SQLite continua sendo a configuração padrão do projeto. O ensaio não migra tentativas antigas do Telegram.
+
+## Empacotamento Linux
+
+A instalação por usuário separa a versão do código, a configuração e o SQLite em diretórios XDG. O instalador prepara uma versão pelo hash dos arquivos e troca o link ativo de forma atômica. Um alvo systemd agrupa sondagens, heartbeat e sincronização em processos independentes. O lançador lê configuração JSON, usa o banco instalado e rejeita o token se o arquivo tiver permissões além de 0600 ou 0400. O journal registra diagnósticos sem o token. O modo local usa a API em loopback. Com host remoto configurado, o transporte usa HTTPS com validação de certificado e nome, e a fila aguarda confirmação mesmo após indisponibilidade. O instalador também prepara unidades para o gerenciador systemd do sistema, com uma conta Linux sem privilégios e configuração e banco fora do código.

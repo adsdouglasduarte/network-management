@@ -6,7 +6,7 @@ from time import sleep
 from .storage import (
     acknowledge_events, acknowledge_snapshots, open_database, pending_batch, pending_snapshots,
 )
-from .transport import post_json, require_token
+from .transport import RemoteAPI, post_json, require_token
 
 MAX_RECEIPT_BYTES = 4096
 
@@ -33,14 +33,14 @@ def invalid_receipt() -> dict:
     return {"result": "error", "code": "invalid_receipt", "retryable": False}
 
 
-def sync_batch(db: Path, port: int, token: str, timeout: int) -> dict:
+def sync_batch(db: Path, port: int, token: str, timeout: int, *, remote: RemoteAPI | None = None) -> dict:
     with open_database(db) as connection:
         events = pending_batch(connection)
     if not events:
         return {"result": "empty"}
 
     body = post_json(
-        port, "/v1/agents/events", {"events": events}, token, timeout, MAX_RECEIPT_BYTES
+        port, "/v1/agents/events", {"events": events}, token, timeout, MAX_RECEIPT_BYTES, remote=remote
     )
     if isinstance(body, dict):
         return body
@@ -63,7 +63,7 @@ def sync_batch(db: Path, port: int, token: str, timeout: int) -> dict:
     return result
 
 
-def sync_snapshot_batch(db: Path, port: int, token: str, timeout: int) -> dict:
+def sync_snapshot_batch(db: Path, port: int, token: str, timeout: int, *, remote: RemoteAPI | None = None) -> dict:
     with open_database(db) as connection:
         snapshots = pending_snapshots(connection)
     if not snapshots:
@@ -71,7 +71,7 @@ def sync_snapshot_batch(db: Path, port: int, token: str, timeout: int) -> dict:
 
     revisions = [(snapshot["device_id"], snapshot.pop("revision")) for snapshot in snapshots]
     body = post_json(
-        port, "/v1/agents/snapshots", {"snapshots": snapshots}, token, timeout, MAX_RECEIPT_BYTES
+        port, "/v1/agents/snapshots", {"snapshots": snapshots}, token, timeout, MAX_RECEIPT_BYTES, remote=remote
     )
     if isinstance(body, dict):
         return body
@@ -88,14 +88,15 @@ def sync_snapshot_batch(db: Path, port: int, token: str, timeout: int) -> dict:
 
 
 def sync_events(
-    db: Path, port: int, token: str, timeout: int, interval: int, once: bool
+    db: Path, port: int, token: str, timeout: int, interval: int, once: bool,
+    *, remote: RemoteAPI | None = None,
 ) -> bool:
     require_token(token)
     delay = 1
     while True:
-        report = sync_batch(db, port, token, timeout)
+        report = sync_batch(db, port, token, timeout, remote=remote)
         if report["result"] == "empty":
-            report = sync_snapshot_batch(db, port, token, timeout)
+            report = sync_snapshot_batch(db, port, token, timeout, remote=remote)
         print(json.dumps(report), flush=True)
         result = report["result"]
         if result == "error":

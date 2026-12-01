@@ -69,3 +69,19 @@ O emissor Telegram usa a biblioteca padrão e é opcional. Persistir a tentativa
 ## Base de isolamento no PostgreSQL
 
 Validar com PostgreSQL 16.15 do pacote Ubuntu 16.15-0ubuntu0.24.04.1, licenciado sob PostgreSQL License no núcleo. O ensaio usou binários extraídos em `/tmp` e um socket Unix privado. Usar RLS com papel sem privilégios administrativos e chaves compostas para restringir leitura, escrita e referências. Os logins SCRAM são descartáveis e servem para validar a fronteira do banco antes da integração com autenticação HTTP.
+
+A API experimental usa Psycopg e Psycopg Binary 3.3.9 (LGPL-3.0-only, conforme os metadados instalados). Cada conexão de execução tem o escopo de uma empresa. Sessões administrativas são emitidas por um operador, expiram, podem ser revogadas e são verificadas a cada requisição. [Instalação do Psycopg](https://www.psycopg.org/psycopg3/docs/basic/install.html)
+
+A migração aceita somente vínculos explicitamente mapeados de agente para empresa e site. A simulação usa a mesma transação da importação e reverte ao final. UUIDs são preservados, conflitos abortam o lote e os digests legados não são copiados. A origem permanece disponível para conciliação e para um ensaio posterior de troca operacional.
+
+Emitir tokens PostgreSQL com prefixo próprio de agente e UUID público da empresa para localizar a conexão. Preservar o cliente de heartbeat do SQLite aceitando também o formato legado no agente. O PostgreSQL guarda apenas o digest e usa uma operação atômica para verificar a credencial e atualizar o heartbeat.
+
+Serializar a ingestão por agente no PostgreSQL, usando o mesmo bloqueio de linha que concorre com rotação e revogação. Manter a chave de idempotência por empresa, agente e ID de evento. Atualizar snapshots somente quando a observação recebida for mais recente.
+
+Preservar os recibos de expiração na migração para que reenvios conhecidos não reintroduzam eventos antigos. Usar a mesma operação de escrita de eventos e snapshots da API e manter a observação mais recente no destino.
+
+Usar uma configuração explícita por site para o proxy do dashboard PostgreSQL. Manter tarefas operacionais em processos separados. Aplicar cota persistente por agente e auditar operações de credencial e cadastro. Validar restauração em instância independente com papéis reprovisionados e conteúdo conciliado.
+
+Instalar o agente Linux por usuário e usar o alvo systemd para reunir os três processos existentes. Separar configuração e dados dos arquivos da versão permite atualizar ou remover o programa preservando o estado local. O ensaio usou Python 3.12.3 e systemd 255 do Linux Mint.
+
+Usar o transporte HTTPS da biblioteca padrão para destinos remotos, exigindo validação de identidade e aceitando uma CA privada explícita. Preparar uma instalação de sistema com conta dedicada para operar sem login, preservando a opção por usuário no desenvolvimento.

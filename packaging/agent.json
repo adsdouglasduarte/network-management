@@ -1,0 +1,6 @@
+{
+  "device_ids": [],
+  "protocol": "icmp",
+  "api_port": 8000,
+  "interval_seconds": 60
+}
