@@ -1,5 +1,7 @@
 # Decisões
 
+Os parâmetros e os procedimentos vigentes estão no [guia de operação do piloto](OPERACAO-PILOTO.md).
+
 | Decisão | Motivo e revisão |
 |---|---|
 | Usar Python, SQLite e `unittest` disponíveis no sistema no primeiro incremento | Permite reproduzir a CLI e seus testes sem instalar pacotes. Reavaliar pytest conforme o agente evoluir. |
@@ -87,3 +89,41 @@ Instalar o agente Linux por usuário e usar o alvo systemd para reunir os três 
 Usar o transporte HTTPS da biblioteca padrão para destinos remotos, exigindo validação de identidade e aceitando uma CA privada explícita. Preparar uma instalação de sistema com conta dedicada para operar sem login, preservando a opção por usuário no desenvolvimento.
 
 Usar um ensaio local reproduzível como referência antes de instalar no estabelecimento. O ensaio combina o lançador empacotado, a API PostgreSQL e transporte HTTPS real, com interrupção de serviço e coleta em loopback.
+
+Preservar a identidade do inventário local por interface, sub-rede e MAC observado, com UUID persistido e alias independente do nome obtido pelo resolvedor. Mover o IP no inventário somente com evidência atual e sem ambiguidade. Ler SSIDs em cache e conexões ativas sem forçar nova varredura Wi-Fi.
+
+Vincular MAC a um dispositivo já cadastrado exige confirmação explícita do vínculo inicial. O agente preserva o UUID ao atualizar o IP, pausa observações em caso de conflito e envia a identidade separadamente. O nome editado no painel fica no PostgreSQL e tem precedência sobre o nome descoberto. A edição usa sessão de proprietário ou técnico.
+
+Iniciar diagnósticos sob demanda apenas na API local configurada por site. Limitar ping e MTR no tempo e no número de sondagens, e rotular a perda como observação a partir do agente. Relatar conflito ou VPN como evidência quando a informação estiver disponível.
+
+Usar 20 pings no diagnóstico sob demanda e calcular jitter como a diferença absoluta média de RTT entre respostas de sequência consecutiva. Adicionar traceroute ICMP com até oito saltos nas rotas já validadas. O notebook usa traceroute GNU inetutils 2.5, sob GPL-3.0-or-later.
+
+### Validador de URL com escopo explícito
+
+O worker local de diagnóstico aceita domínios públicos fornecidos no painel, sem cadastro prévio. O teste aceita HTTP na porta 80 ou HTTPS na 443, resolve IPv4 e estabelece a conexão com um dos endereços públicos já validados. O relatório indica o IPv4 que aceitou a conexão. HTTPS usa o nome original para validar o certificado. A solicitação HEAD retorna status e classifica redirecionamentos pela primeira resposta. Essa verificação cobre disponibilidade HTTP básica a partir do notebook. Serviços com comportamento distinto para HEAD e navegação precisam de confirmação no navegador.
+
+Usar somente endereços IPv4 públicos verificados nas sondagens sob demanda. Tratar ausência de resposta ICMP ou de último salto como evidência inconclusiva. Registrar separadamente a ausência de rota reportada pelo sistema e a resposta TCP ou HTTP observada.
+
+Usar o tipo da interface informado pelo Linux como evidência de túnel, inclusive fora do NetworkManager. Exibir a rota padrão e a interface selecionada para um destino em seus respectivos relatórios, pois VPNs podem encaminhar apenas alguns destinos.
+
+Separar o estado observado pelo agente dos cartões de WAN configurados. Sem telemetria por link, cada cartão permanece sem medição individual. O endereço público retornado pelo serviço HTTPS opcional descreve a saída usada para consultar aquele serviço.
+
+Usar a consulta HTTPS autorizada do IPinfo no piloto para obter IPv4, ASN e organização da mesma saída observada. Registrar ASN e organização somente quando a fonte fornecer esses dados. Em multi-WAN ou VPN, atribuir os dados à saída observada nessa consulta. O ASN identifica a rede associada à saída e pode pertencer à VPN ou a um provedor a montante.
+
+Para a primeira versão de **Portas da rede**, usar 16 portas TCP comuns como padrão ou uma única porta escolhida pelo usuário, sem identificação por banner. Uma conexão aceita é evidência de alcance a partir do agente. O nome convencional da porta pode diferir do serviço executado.
+
+Persistir personalização na conta autenticada do piloto, com foto e capa convertidas para JPEG pelo navegador. Guardar pausas separadas do histórico de observações para permitir retomada. O resultado de diagnóstico permanece na tela até o usuário fechá-lo, atualizar manualmente ou navegar pelo menu.
+
+Separar portas internas e externas. O IP observado na saída por VPN não serve como evidência do IPv4 de entrada da WAN. Usar apenas os endereços confirmados para a configuração do verificador.
+
+Usar a API pública do PortChecker.io como alternativa ao verificador próprio. O projeto externo é GPL-3.0 e a integração ocorre por HTTPS. Um resultado negativo da API não diferencia recusa e ausência de resposta.
+
+Disponibilizar a saída observada como destino explícito, com indicação de túnel. Atualizar a medição antes da sondagem externa para evitar testar um IPv4 observado que já mudou.
+
+Guardar novas cores de perfil em formato hexadecimal RGB. O seletor converte nomes de paletas anteriores ao carregar o perfil e mantém compatibilidade com preferências salvas.
+
+No piloto, reconciliar novos IPv4 observados sem sobrescrever nomes existentes. Usar resposta ICMP, interface local ou evidência MAC confirmada para cadastrar. Nomes e identidades persistentes por MAC permanecem sujeitos à migração de identidade do piloto.
+
+Aplicar a migração de identidade ao piloto. Vincular entradas antigas sem MAC à primeira evidência confirmada no IP atual. No DHCP, reconciliar por MAC confirmado e tratar a reutilização do IPv4 por outro MAC como conflito para o registro antigo até que ele reapareça. Limitar a descoberta automática a 256 endereços por execução.
+
+Adicionar Telnet e ADB à seleção padrão TCP. Incluir DNS, NTP, SNMP, SSDP e mDNS na seleção UDP. Registrar ausência de resposta UDP como inconclusiva e usar sondagem sem credenciais para SNMP.

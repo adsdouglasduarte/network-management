@@ -12,12 +12,17 @@ def position(scope: Reader, purpose: str, cursor: str | None, size: int):
         raise RequestError(422, "validation_error", "Cursor inválido.") from exc
 
 
-def devices(connection, tenant, site, after, limit):
+def devices(connection, tenant, site, after, limit, *, device_id=None):
     return connection.execute("""
-        SELECT d.id AS device_id, d.site_id, d.name, host(d.ip_address) AS ip_address,
+        SELECT d.id AS device_id, d.site_id,
+            COALESCE(d.name, to_jsonb(d)->>'inventory_hostname') AS name,
+            host(d.ip_address) AS ip_address, to_jsonb(d)->>'inventory_mac' AS mac,
+            to_jsonb(d)->>'inventory_state' AS identity_state,
             CASE WHEN a.revoked_at IS NOT NULL OR a.last_heartbeat IS NULL
                        OR a.last_heartbeat <= statement_timestamp() - interval '180 seconds'
                  THEN 'unknown'
+                 WHEN to_jsonb(d)->>'inventory_state' IN ('conflict', 'unconfirmed') THEN 'unknown'
+                 WHEN (to_jsonb(d)->>'inventory_updated_at')::timestamptz > greatest(s.observed_at, e.observed_at) THEN 'unknown'
                  WHEN s.observed_at IS NOT NULL AND (e.observed_at IS NULL OR s.observed_at >= e.observed_at)
                  THEN s.status ELSE COALESCE(e.status, 'unknown') END AS status,
             greatest(s.observed_at, e.observed_at) AS last_observed_at,
@@ -32,8 +37,9 @@ def devices(connection, tenant, site, after, limit):
             ORDER BY observed_at DESC, event_id DESC LIMIT 1
         ) e ON true
         WHERE d.tenant_id = %s AND d.site_id = %s AND (%s::uuid IS NULL OR d.id > %s)
+          AND (%s::uuid IS NULL OR d.id = %s)
         ORDER BY d.id LIMIT %s
-    """, (tenant, site, after, after, limit)).fetchall()
+    """, (tenant, site, after, after, device_id, device_id, limit)).fetchall()
 
 
 def incidents(connection, tenant, site, device, before_at, before_id, limit):

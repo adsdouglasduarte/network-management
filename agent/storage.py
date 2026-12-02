@@ -73,9 +73,11 @@ def save_observation(
     failure_threshold: int,
     recovery_threshold: int,
     latency_ms: float | None = None,
+    *, transaction_started: bool = False,
 ) -> str:
     # Reserve the write transaction before reading the streak.
-    connection.execute("BEGIN IMMEDIATE")
+    if not transaction_started:
+        connection.execute("BEGIN IMMEDIATE")
     device = connection.execute(
         "SELECT status, streak FROM devices WHERE id = ?", (device_id,)
     ).fetchone()

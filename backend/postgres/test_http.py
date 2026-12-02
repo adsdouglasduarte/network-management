@@ -342,13 +342,18 @@ class PostgresHTTPTest(unittest.IsolatedAsyncioTestCase):
     async def test_vite_proxy_routes_to_postgresql_without_putting_token_in_page(self):
         if os.environ.get("MONITOR_PG_TEST_DASHBOARD") != "1":
             self.skipTest("Defina MONITOR_PG_TEST_DASHBOARD=1 para subir o Vite local.")
-        _, token = self.issue(self.a, "viewer")
+        import socket
+
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            api_port = str(reservation.getsockname()[1])
+        _, token = self.issue(self.a, "technician")
         env = dict(os.environ, MONITOR_PG_TENANT_CONNECTIONS=json.dumps({
             str(tenant): dsn for tenant, dsn in self.dsns.items()
         }))
         api = self.launch([sys.executable, "-m", "uvicorn", "backend.pg_api:create_app",
-                           "--factory", "--host", "127.0.0.1", "--port", "8001"], env)
-        async with httpx.AsyncClient(base_url="http://127.0.0.1:8001", trust_env=False) as client:
+                           "--factory", "--host", "127.0.0.1", "--port", api_port], env)
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{api_port}", trust_env=False) as client:
             for _ in range(60):
                 if api.poll() is not None:
                     self.fail("A API encerrou antes da verificação.")
@@ -360,9 +365,9 @@ class PostgresHTTPTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.15)
             else:
                 self.fail("A API local não ficou disponível.")
-        vite_env = dict(os.environ, MONITOR_API_READ_TOKEN=token, MONITOR_DASHBOARD_PG_SITE=str(self.sites[self.a]))
+        vite_env = dict(os.environ, MONITOR_API_READ_TOKEN=token, MONITOR_DASHBOARD_PG_SITE=str(self.sites[self.a]), VITE_MONITOR_INVENTORY_WRITE="1", MONITOR_DASHBOARD_PG_PORT=api_port)
         vite = self.launch(["node", "frontend/node_modules/vite/bin/vite.js", "frontend",
-                            "--config", "frontend/vite.config.ts", "--port", "5177"], vite_env)
+                            "--config", "frontend/vite.config.ts", "--port", "5177", "--bypass-lock"], vite_env)
         async with httpx.AsyncClient(base_url="http://127.0.0.1:5177", trust_env=False) as client:
             for _ in range(60):
                 if api.poll() is not None or vite.poll() is not None:
@@ -377,6 +382,10 @@ class PostgresHTTPTest(unittest.IsolatedAsyncioTestCase):
             else:
                 self.fail("Proxy local não ficou disponível.")
             self.assertEqual(records.json()["items"][0]["site_id"], str(self.sites[self.a]))
+            device = records.json()["items"][0]["device_id"]
+            renamed = await client.patch(f"/api/devices/{device}", json={"name": "Nome salvo pela GUI"})
+            self.assertEqual(renamed.status_code, 200)
+            self.assertEqual(renamed.json()["name"], "Nome salvo pela GUI")
             incidents = await client.get("/api/incidents?limit=1")
             self.assertEqual(incidents.status_code, 200)
             page = await client.get("/")
@@ -393,3 +402,90 @@ class PostgresHTTPTest(unittest.IsolatedAsyncioTestCase):
         if child.poll() is None:
             child.terminate()
             child.wait(timeout=5)
+
+    async def test_dhcp_inventory_keeps_uuid_and_operator_name(self):
+        import tempfile
+        from pathlib import Path
+
+        from agent.inventory import bind_inventory, identity_batch, list_inventory, probe_targets, record_discovery
+        from agent.storage import open_database
+        from backend.pg_agents import rotate_token
+
+        tenant = self.a
+        site = self.sites[tenant]
+        agent = self.agents[tenant]
+        device = UUID("40000000-0000-0000-0000-000000000001")
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        local = Path(folder) / "agent.sqlite3"
+        known = "02:00:00:00:00:01"
+        new = "02:00:00:00:00:02"
+        with psycopg.connect(self.admin) as connection:
+            agent_token = rotate_token(connection, tenant, agent)
+
+        def scan(*hosts):
+            with open_database(local) as connection:
+                record_discovery(connection, {"interface": "wlan0", "subnet": "192.0.2.0/24", "hosts": hosts})
+                return list_inventory(connection)
+
+        def host(ip, mac):
+            return {"ip": ip, "mac": mac, "mac_confirmed": True, "hostname": "dhcp.example.test"}
+
+        async def publish(expected):
+            with open_database(local) as connection:
+                batch, = identity_batch(connection)
+            batch.pop("revision")
+            response = await self.client.post("/v1/agents/inventory",
+                headers={"Authorization": f"Bearer {agent_token}"}, json={"identities": [batch]})
+            self.assertEqual(response.status_code, expected, response.text)
+            return batch
+
+        with open_database(local) as connection:
+            connection.execute("INSERT INTO devices (id,name,ip_address) VALUES (?, ?, ?)",
+                               (str(device), "Caixa", "192.0.2.10"))
+        identity, = scan(host("192.0.2.10", known))
+        with open_database(local) as connection:
+            bind_inventory(connection, identity["id"], str(device))
+        first = await publish(200)
+        _, owner_token = self.issue(tenant)
+        _, viewer_token = self.issue(tenant, "viewer")
+        rename_url = f"/v1/sites/{site}/devices/{device}"
+        for token, code in ((viewer_token, 403), (owner_token, 200)):
+            response = await self.client.patch(rename_url, headers={"Authorization": f"Bearer {token}"},
+                                               json={"name": "Caixa principal"})
+            self.assertEqual(response.status_code, code)
+        scan(host("192.0.2.10", new))
+        with open_database(local) as connection:
+            self.assertEqual(probe_targets(connection)[str(device)][:3], ("192.0.2.10", "conflict", known))
+        await publish(200)
+        scan(host("192.0.2.20", known), host("192.0.2.10", new))
+        with open_database(local) as connection:
+            self.assertEqual(probe_targets(connection)[str(device)][:3], ("192.0.2.20", "confirmed", known))
+        await publish(200)
+        response = await self.client.post("/v1/agents/inventory",
+            headers={"Authorization": f"Bearer {agent_token}"}, json={"identities": [first]})
+        self.assertEqual(response.status_code, 200)
+        response = await self.client.get(self.read_url(tenant), headers={"Authorization": f"Bearer {viewer_token}"})
+        item = next(row for row in response.json()["items"] if row["device_id"] == str(device))
+        self.assertEqual((item["name"], item["ip_address"], item["mac"], item["identity_state"]),
+                         ("Caixa principal", "192.0.2.20", known, "confirmed"))
+
+    async def test_diagnostics_require_opt_in_site_and_registered_device(self):
+        from ipaddress import IPv4Network
+        from unittest.mock import patch
+
+        from agent.diagnostic_report import Scope
+
+        app = create_app(self.dsns, diagnostics=(self.sites[self.a], Scope(IPv4Network("192.0.2.0/24"), "wlan0")))
+        _, token = self.issue(self.a, "viewer")
+        headers = {"Authorization": f"Bearer {token}", "X-Monitor-Diagnostic": "1"}
+        device = "40000000-0000-0000-0000-000000000001"
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            path = f"/v1/sites/{self.sites[self.a]}/diagnostics"
+            with patch("backend.pg_api.diagnose_network", return_value={"devices": []}) as diagnostic:
+                result = await client.post(path, headers=headers, json={"device_id": device})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(str(diagnostic.call_args.kwargs["selected"]["device_id"]), device)
+                self.assertEqual((await client.post(path, headers=headers, json={"ip": "203.0.113.9"})).status_code, 422)
+                self.assertEqual((await client.post(path, headers=headers, json={"device_id": str(uuid4())})).status_code, 404)
+                self.assertEqual((await client.post(path, headers={"Authorization": f"Bearer {token}"}, json={})).status_code, 403)
+                diagnostic.assert_called_once()

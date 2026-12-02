@@ -54,6 +54,7 @@ if [[ "${1:-}" == --http || "${1:-}" == --operations || "${1:-}" == --pilot || "
   "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/http_sessions.sql"
   "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/operations.sql"
   "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/telegram_rebind.sql"
+  "${client[@]}" -U monitor_test_admin -d postgres -q -f "$schema_dir/device_identity.sql"
   test_pattern='test_http*.py'
   if [[ "${1:-}" == --pilot ]]; then
     test_pattern='test_pilot.py'

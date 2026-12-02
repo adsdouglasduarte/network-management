@@ -3,6 +3,7 @@ from pathlib import Path
 from random import uniform
 from time import sleep
 
+from .inventory import identity_batch
 from .storage import (
     acknowledge_events, acknowledge_snapshots, open_database, pending_batch, pending_snapshots,
 )
@@ -87,6 +88,29 @@ def sync_snapshot_batch(db: Path, port: int, token: str, timeout: int, *, remote
     return {"result": "success", "kind": "snapshots", "acknowledged": len(revisions)}
 
 
+def sync_identity_batch(db: Path, port: int, token: str, timeout: int, *, remote: RemoteAPI | None = None) -> dict:
+    with open_database(db) as connection:
+        identities = identity_batch(connection)
+    if not identities:
+        return {"result": "empty"}
+    revisions = [(item["device_id"], item.pop("revision")) for item in identities]
+    body = post_json(
+        port, "/v1/agents/inventory", {"identities": identities}, token, timeout, MAX_RECEIPT_BYTES, remote=remote
+    )
+    if isinstance(body, dict):
+        return body
+    try:
+        if receipt_ids(read_receipt(body), "acknowledged_device_ids") != {device for device, _ in revisions}:
+            return invalid_receipt()
+    except (ValueError, KeyError, RecursionError):
+        return invalid_receipt()
+    with open_database(db) as connection:
+        connection.executemany("""
+            UPDATE monitored_identity SET pending = 0 WHERE device_id = ? AND revision = ?
+        """, revisions)
+    return {"result": "success", "kind": "inventory", "acknowledged": len(revisions)}
+
+
 def sync_events(
     db: Path, port: int, token: str, timeout: int, interval: int, once: bool,
     *, remote: RemoteAPI | None = None,
@@ -94,7 +118,9 @@ def sync_events(
     require_token(token)
     delay = 1
     while True:
-        report = sync_batch(db, port, token, timeout, remote=remote)
+        report = sync_identity_batch(db, port, token, timeout, remote=remote)
+        if report["result"] == "empty":
+            report = sync_batch(db, port, token, timeout, remote=remote)
         if report["result"] == "empty":
             report = sync_snapshot_batch(db, port, token, timeout, remote=remote)
         print(json.dumps(report), flush=True)

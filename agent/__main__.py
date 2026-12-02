@@ -10,6 +10,8 @@ from pathlib import Path
 from .diagnosis import diagnose
 from .discovery import discover
 from .heartbeat import heartbeat_loop
+from .inventory import bind_inventory, list_inventory, record_discovery, rename_inventory
+from .network_info import network_info
 from .monitor import monitor
 from .sync import sync_events
 from .transport import RemoteAPI
@@ -70,7 +72,8 @@ def main() -> None:
     simulate.add_argument("device_id")
     simulate.add_argument("result", choices=("success", "failure"))
     run = commands.add_parser("run", help="sondar dispositivos cadastrados")
-    run.add_argument("device_ids", nargs="+", help="IDs dos dispositivos autorizados")
+    run.add_argument("device_ids", nargs="*", help="IDs dos dispositivos autorizados")
+    run.add_argument("--all-registered", action="store_true", help="reler todos os dispositivos do inventário local a cada ciclo")
     run.add_argument("--tcp-port", type=tcp_port, help="porta TCP. Sem a opção, usa ICMP")
     run.add_argument("--timeout", type=seconds, default=2, help="timeout em segundos")
     run.add_argument("--interval", type=seconds, default=60, help="intervalo em segundos")
@@ -78,6 +81,9 @@ def main() -> None:
     for command in (simulate, run):
         command.add_argument("--failure-threshold", type=positive_integer, default=3)
         command.add_argument("--recovery-threshold", type=positive_integer, default=2)
+    run.add_argument("--discovery-subnet", help="sub-rede autorizada para redescoberta periódica")
+    run.add_argument("--discovery-interface", help="interface da sub-rede autorizada")
+    run.add_argument("--rediscovery-interval", type=seconds, default=900)
     discovery = commands.add_parser("discover", help="descobrir hosts em uma sub-rede autorizada")
     discovery.add_argument("subnet", help="sub-rede IPv4, por exemplo 192.168.18.0/24")
     discovery.add_argument("--interface", required=True, help="interface da rede autorizada")
@@ -101,6 +107,17 @@ def main() -> None:
         command.add_argument("--api-host", help="host autorizado da API remota; sempre usa HTTPS")
         command.add_argument("--ca-file", type=Path, help="CA privada em PEM, quando necessária")
     commands.add_parser("queue", help="informar quantos eventos aguardam confirmação")
+    discovery.add_argument("--details", action="store_true", help="mostrar MAC e a força da evidência")
+    discovery.add_argument("--resolve-names", action="store_true", help="consultar nomes no resolvedor do sistema")
+    discovery.add_argument("--inventory", action="store_true", help="atualizar inventário local por MAC confirmado")
+    bind = commands.add_parser("bind-discovered", help="vincular MAC descoberto a um dispositivo cadastrado")
+    bind.add_argument("inventory_id")
+    bind.add_argument("device_id")
+    commands.add_parser("inventory", help="listar o inventário local de descobertas")
+    rename = commands.add_parser("rename-discovered", help="renomear um dispositivo descoberto")
+    rename.add_argument("id")
+    rename.add_argument("name", type=device_name)
+    commands.add_parser("network-info", help="mostrar rotas locais, Wi-Fi em cache e sinais de VPN")
     args = parser.parse_args()
 
     try:
@@ -121,6 +138,9 @@ def main() -> None:
             ):
                 parser.exit(1)
             return
+        if args.command == "network-info":
+            print(json.dumps(network_info(), ensure_ascii=False, indent=2))
+            return
         if args.command == "diagnose":
             if (args.external_ip is None) != (args.external_port is None):
                 diagnosis.error("informe --external-ip e --external-port juntos")
@@ -133,13 +153,27 @@ def main() -> None:
                 parser.exit(1)
             return
         if args.command == "discover":
-            result = discover(args.subnet, args.interface)
+            result = discover(
+                args.subnet, args.interface, details=args.details or args.inventory,
+                resolve_names=args.resolve_names,
+            )
+            if args.inventory:
+                with open_database(args.db) as connection:
+                    record_discovery(connection, result)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return
         if args.command == "run":
+            if args.all_registered == bool(args.device_ids):
+                run.error("informe os IDs autorizados ou use --all-registered")
+            if (args.discovery_subnet is None) != (args.discovery_interface is None):
+                run.error("informe --discovery-subnet e --discovery-interface juntas")
+            rediscovery = None
+            if args.discovery_subnet:
+                rediscovery = (args.discovery_subnet, args.discovery_interface, args.rediscovery_interval)
             if not monitor(
                 args.db, args.device_ids, args.tcp_port, args.timeout, args.interval,
-                args.once, args.failure_threshold, args.recovery_threshold,
+                args.once, args.failure_threshold, args.recovery_threshold, rediscovery=rediscovery,
+                all_registered=args.all_registered,
             ):
                 parser.exit(1)
             return
@@ -148,6 +182,14 @@ def main() -> None:
                 output = add_device(connection, args.name, str(args.ip))
             elif args.command == "list":
                 output = json.dumps(list_devices(connection), ensure_ascii=False, indent=2)
+            elif args.command == "bind-discovered":
+                bind_inventory(connection, args.inventory_id, args.device_id)
+                return
+            elif args.command == "inventory":
+                output = json.dumps(list_inventory(connection), ensure_ascii=False, indent=2)
+            elif args.command == "rename-discovered":
+                rename_inventory(connection, args.id, args.name)
+                return
             elif args.command == "queue":
                 output = json.dumps({
                     "pending": pending_count(connection),

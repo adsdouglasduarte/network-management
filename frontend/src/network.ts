@@ -7,6 +7,9 @@ export interface Device {
   status: DeviceStatus
   last_observed_at: string | null
   latency_ms: number | null
+  mac?: string | null
+  identity_state?: 'confirmed' | 'unconfirmed' | 'conflict' | null
+  monitoring_control?: 'active' | 'paused' | 'archived'
 }
 
 export interface Incident {

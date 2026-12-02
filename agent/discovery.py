@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
@@ -19,7 +20,26 @@ def ip_json(*args: str) -> list:
     return json.loads(result.stdout)
 
 
-def discover(subnet: str, interface: str) -> dict:
+def normalized_mac(value: str | None) -> str | None:
+    if not isinstance(value, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", value):
+        return None
+    if int(value[:2], 16) & 1 or value == "00:00:00:00:00:00":
+        return None
+    return value.lower()
+
+
+def reverse_name(address: IPv4Address) -> str | None:
+    try:
+        result = subprocess.run(
+            ["getent", "hosts", str(address)], capture_output=True, text=True, timeout=2
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    fields = result.stdout.split()
+    return fields[1] if result.returncode == 0 and len(fields) > 1 else None
+
+
+def discover(subnet: str, interface: str, *, details: bool = False, resolve_names: bool = False) -> dict:
     network = IPv4Network(subnet)
     if network.prefixlen < 24:
         raise ValueError("Informe uma sub-rede IPv4 /24 ou menor.")
@@ -38,19 +58,32 @@ def discover(subnet: str, interface: str) -> dict:
     candidates = set(network.hosts()) - local_ips
     lock = Lock()
     next_probe = 0.0
+    fresh_replies = {}
 
-    def check(address: IPv4Address) -> tuple[IPv4Address, bool]:
+    def check(address: IPv4Address) -> tuple[IPv4Address, bool, str | None]:
         nonlocal next_probe
         with lock:
             sleep(max(0, next_probe - monotonic()))
             next_probe = monotonic() + 1 / PROBES_PER_SECOND
-        return address, probe_icmp(str(address), 1, interface=interface)
+        replied = probe_icmp(str(address), 1, interface=interface)
+        mac = None
+        if replied and (details or resolve_names):
+            try:
+                rows = ip_json("neigh", "show", "to", str(address), "dev", interface)
+                mac = next((normalized_mac(row.get("lladdr")) for row in rows
+                            if "REACHABLE" in row.get("state", [])), None)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+        return address, replied, mac
 
     with ThreadPoolExecutor(max_workers=WORKERS) as executor:
-        for address, replied in executor.map(check, sorted(candidates)):
+        for address, replied, mac in executor.map(check, sorted(candidates)):
             if replied:
                 hosts[address] = ["icmp_reply"]
+                if mac:
+                    fresh_replies[address] = mac
 
+    neighbors = {}
     for entry in ip_json("neigh", "show", "dev", interface):
         address = IPv4Address(entry["dst"])
         states = set(entry.get("state", []))
@@ -58,17 +91,33 @@ def discover(subnet: str, interface: str) -> dict:
             "REACHABLE", "STALE", "DELAY", "PROBE", "PERMANENT",
         }:
             hosts.setdefault(address, []).append("neighbor_cache")
+            neighbors[address] = (normalized_mac(entry["lladdr"]), "REACHABLE" in states)
 
     gateways = {
         IPv4Address(route["gateway"])
         for route in ip_json("route", "show", "default", "dev", interface)
         if "gateway" in route
     }
-    return {
-        "subnet": str(network),
-        "interface": interface,
-        "hosts": [
-            {"ip": str(address), "evidence": hosts[address], "gateway": address in gateways}
-            for address in sorted(hosts)
-        ],
-    }
+    records = [
+        {"ip": str(address), "evidence": hosts[address], "gateway": address in gateways}
+        for address in sorted(hosts)
+    ]
+    if details or resolve_names:
+        macs = [
+            normalized_mac(link.get("address"))
+            for link in (ip_json("link", "show", "dev", interface) if local_ips else [])
+        ]
+        local_mac = next((mac for mac in macs if mac is not None), None)
+        for address, record in zip(sorted(hosts), records):
+            mac, fresh = neighbors.get(address, (None, False))
+            if mac and fresh_replies.get(address) == mac:
+                fresh = True
+            if address in local_ips:
+                mac, fresh = local_mac, True
+            record.update(mac=mac, mac_confirmed=bool(
+                mac and fresh and (address in local_ips or "icmp_reply" in hosts[address])
+            ))
+            if resolve_names:
+                record["hostname"] = reverse_name(address)
+
+    return {"subnet": str(network), "interface": interface, "hosts": records}

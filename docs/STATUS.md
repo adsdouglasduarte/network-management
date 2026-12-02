@@ -172,10 +172,40 @@ Registrar separadamente o relato de incidentes, as estimativas de impacto e a di
 2. Antes de começar, validar a inicialização sem login, a conexão HTTPS, o isolamento e uma restauração da instância autorizada. Registrar uma referência inicial com três dispositivos e revisar os alertas gerados.
 3. Durante 30 dias, registrar horas monitoradas, incidentes confirmados, alertas úteis, falsos positivos, tempo até diagnóstico e esforço de suporte. Ao encerrar, revisar com o responsável a utilidade, a disposição a pagar e a decisão de continuar, ajustar ou parar.
 
-A contagem dos 30 dias ainda não começou. O ensaio local antecede o piloto externo.
+### Piloto local em andamento
 
-## Pendência após o piloto — Dispositivos com DHCP
+- Início em 01/12/2026 às 00:38 e revisão prevista para 31/12/2026 às 00:38, no horário de São Paulo.
+- Referência de início: seis dispositivos com observação, quatro disponíveis, dois sem resposta e dois incidentes em aberto. Esse retrato é apenas a referência inicial.
+- O acompanhamento atual usa a GUI e o histórico. O Telegram está com ativação manual e ficou fora da referência inicial. Registre períodos em que o notebook ficou desligado ou suspenso, além de incidentes confirmados e falsos alarmes.
+- A sessão do painel é renovada a cada 12 horas. Foi verificado que o painel continua lendo os dados após a substituição da credencial e a revogação da sessão anterior.
 
-- Hoje, o agente sonda o IP cadastrado. Uma troca de IP por DHCP pode deixar o cadastro desatualizado ou fazer outro aparelho responder no endereço antigo.
-- Investigar a redescoberta por MAC quando disponível na rede local e atualizar o IP mantendo o UUID, o nome e o histórico. Tratar MAC aleatório, mudança de interface e correspondência ambígua com confirmação manual.
-- Critério de aceite futuro: testar troca e reutilização de IP por DHCP sem atribuir a disponibilidade ou o histórico de um aparelho a outro. Sem alteração no piloto atual.
+Para repetir a leitura do piloto pela API local do painel, execute na raiz do projeto:
+
+```sh
+python3 scripts/pilot-report.py --since 2026-12-01T00:38:06-03:00
+```
+
+O primeiro relatório, às 00:39 de 01/12/2026, encontrou dois incidentes abertos antes do começo do piloto e nenhum novo desde o início. Quatro dos seis dispositivos estavam disponíveis. As durações são calculadas a partir das transições observadas. Falsos positivos e tempo de diagnóstico dependem de confirmação humana.
+
+O piloto externo ainda não começou.
+
+## Capacidades atuais do piloto em 02/12/2026
+
+Os tempos vigentes, as regras de alerta e os procedimentos de uso estão no [guia de operação do piloto](OPERACAO-PILOTO.md).
+
+| Área | Situação |
+|---|---|
+| Descoberta e DHCP | O piloto deriva a LAN de uma interface física ativa, redescobre a cada dois minutos e inclui novos dispositivos automaticamente. A migração de identidade foi aplicada. MAC confirmado mantém UUID, nome e histórico durante troca de IP. O `192.168.18.15` apareceu automaticamente e teve o MAC confirmado no piloto. A troca e a reutilização de IP foram validadas em simulação. |
+| Controle de dispositivos | Pausa e retomada do monitoramento, arquivamento manual de aparelhos sem resposta e restauração com preservação de histórico. |
+| Diagnóstico local e público | Diagnóstico geral, por equipamento, URL e IPv4 público. O painel mostra rota, ICMP, MTR, traceroute, perda, RTT e jitter quando disponíveis. O diagnóstico de URL acrescenta DNS, TCP, TLS e HTTP. |
+| VPN, Wi-Fi e saúde da internet | Rotas padrão, túneis detectados, Wi-Fi do cache, Google e Cloudflare por destino e IPv4, ASN e organização de saída pelo IPinfo. A saída observada pelo agente pode ser a VPN. |
+| Portas internas | Até quatro dispositivos elegíveis do inventário, com TCP ou UDP, porta específica ou conjunto padrão. Há 16 portas TCP e cinco UDP nos conjuntos padrão. Uma consulta real ao DNS UDP do roteador foi reportada como inconclusiva por falta de resposta. |
+| Portas externas | O piloto usa a API pública HTTPS do PortChecker.io para TCP. A lista acompanha o IPv4 e ASN observados e inclui WANs cadastradas. A medição é refeita antes da chamada. |
+| Perfil | Foto, capa, tema e cor escolhida no retângulo cromático, com preferências locais por conta. |
+
+### Pendências para depois da revisão
+
+- Arquivamento automático de visitantes após 30 dias, usando a última presença confirmada. O arquivamento manual está disponível.
+- Cobertura integral de redes maiores que /24 e validação do vínculo de identidade em ambientes com MAC aleatório ou compartilhado.
+- Medição individual de cada WAN e comparação do IPv4 WAN do roteador com a saída pública para analisar NAT a montante ou possíveis cenários de CGNAT.
+- Execução sob demanda no agente quando ele estiver em outra máquina que a API. O piloto atual co-localiza esses componentes.

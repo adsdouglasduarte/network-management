@@ -452,8 +452,71 @@ bash backend/postgres/check-local.sh --telegram
 
 O ensaio cria um PostgreSQL temporário e, se necessário no Linux Mint, extrai os pacotes oficiais em `/tmp` sem instalar serviço. Cole o token no prompt oculto e confirme o chat privado. O teste envia uma queda e uma recuperação fictícias identificadas por `[TESTE PostgreSQL]`. Acrescente `--chat-id ID_DO_CHAT` se a busca pelo `/start` não localizar o chat. A API e o banco em uso ficam fora do ensaio.
 
+### Inventário e contexto da rede
+
+A descoberta com `--details` exibe MAC e a força da evidência. `--inventory` grava MACs confirmados em um inventário local, separado do cadastro monitorado. `--resolve-names` consulta nomes pelo resolvedor do sistema quando solicitado.
+
+```sh
+python3 -m agent discover SUBREDE_AUTORIZADA --interface INTERFACE --inventory
+python3 -m agent inventory
+python3 -m agent rename-discovered ID_DO_INVENTARIO 'Caixa principal'
+python3 -m agent network-info
+```
+
+O inventário mantém o alias se o mesmo MAC mudar de IP e assinala correspondências ambíguas. `network-info` mostra roteadores da rota padrão IPv4 e, quando o NetworkManager está disponível, SSIDs em cache e sinais de VPN ou túnel. [Manual do nmcli](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli.html)
+
+### Vincular o inventário ao monitoramento
+
+No ambiente PostgreSQL de teste, aplique `backend/postgres/device_identity.sql` antes de sincronizar identidades. Primeiro cadastre o dispositivo nos dois lados com o mesmo UUID. Descubra a rede à qual ele pertence e vincule o ID listado no inventário ao ID cadastrado:
+
+```sh
+python3 -m agent bind-discovered ID_DO_INVENTARIO ID_DO_DISPOSITIVO
+python3 -m agent run ID_DO_DISPOSITIVO \
+  --discovery-subnet SUBREDE_AUTORIZADA --discovery-interface INTERFACE
+```
+
+O agente redescobre no mesmo escopo a cada 15 minutos por padrão. Ajuste com `--rediscovery-interval` em segundos. O processo de sincronização envia a identidade junto com os dados monitorados. Um conflito pede nova confirmação e aparece como sem confirmação no painel.
+
+Para habilitar o renomeio na GUI PostgreSQL de teste, inicie o Vite com `VITE_MONITOR_INVENTORY_WRITE=1` e uma sessão de proprietário ou técnico em `MONITOR_API_READ_TOKEN` ou `MONITOR_API_READ_TOKEN_FILE`. A sessão de leitor continua bloqueada pela API. A opção deixa a GUI local capaz de editar dispositivos, por isso use somente uma sessão autorizada.
+
+### Diagnosticar um aparelho ou a rede pela GUI local
+
+Para habilitar, configure `MONITOR_DIAGNOSTICS_SITE`, `MONITOR_DIAGNOSTICS_SUBNET` e `MONITOR_DIAGNOSTICS_INTERFACE` na API PostgreSQL local, e `VITE_MONITOR_DIAGNOSTICS=1` no Vite. Use a API na mesma máquina que faz as sondagens. Nenhum teste é acionado ao abrir o painel.
+
+Clique em **Diagnóstico geral** para verificar o roteador da rota padrão da interface e uma amostra de até seis aparelhos cadastrados. Para executar ping e MTR de um aparelho, abra seus detalhes e clique em **Diagnosticar aparelho**. O ping usa 20 pacotes por endereço e mostra respostas, perda, latência média e jitter. O jitter é a média da diferença absoluta entre os tempos de resposta de pings consecutivos. Os detalhes mostram os saltos do MTR e do traceroute quando disponíveis. O painel destaca perda de pacotes, latência média a partir de 100 ms, jitter a partir de 30 ms, conflitos e verificações sem resultado. O diagnóstico geral inclui sinais de conflito, Wi-Fi ativo e VPN detectável. Use **Baixar relatório JSON** para guardar a evidência.
+
+O escopo fica limitado aos IPs cadastrados do site e ao gateway diretamente conectado da sub-rede autorizada. O MTR depende do executável e das permissões locais.
+
 ## Documentação
+
+- [Operação do piloto, tempos de coleta e testes de portas](docs/OPERACAO-PILOTO.md)
 
 - [Arquitetura, contratos e ameaças](docs/ARCHITECTURE.md)
 - [Decisões e versões](docs/DECISIONS.md)
 - [Situação, pendências e roteiro de entrevistas](docs/STATUS.md)
+
+### Validador de URL no piloto local
+
+No painel local, informe qualquer URL pública HTTP ou HTTPS em **Validador de URL** e clique em **Testar URL**. O relatório mostra o IP público do destino usado na conexão, os demais IPv4 encontrados, DNS IPv4, conexão TCP, validação do certificado HTTPS e a primeira resposta HTTP. As etapas com falha aparecem em vermelho. O teste usa o método HEAD e apresenta redirecionamentos como respostas do servidor de origem.
+
+O mesmo campo aceita um IPv4 público direto. O diagnóstico combina ping de 20 pacotes, MTR, traceroute e conexão TCP na porta 443. Se informar uma URL, o teste usa a porta do protocolo da URL e acrescenta a verificação web. Para um serviço atrás do próprio roteador, compare o resultado com um teste a partir de outra conexão, pois o acesso interno ao IP público pode depender de NAT loopback.
+
+Em **Diagnóstico geral**, a seção **Conexões de rede do agente** traz rotas padrão IPv4, indícios de VPN ou túnel, Wi-Fi ativo e os nomes encontrados no cache local. O diagnóstico de URL ou IP indica quando a rota daquele destino passa por um túnel identificado.
+
+A seção **Saúde da internet** mede Google e Cloudflare sob demanda ao abrir o painel e reutiliza a amostra por 60 segundos. Para listar WANs, configure `MONITOR_INTERNET_WANS` com os nomes separados por vírgula no worker local. Para medir o IPv4 público de saída, configure `MONITOR_INTERNET_IPV4_URL` com um endpoint HTTPS autorizado que retorne um IPv4 em texto simples ou JSON com `clientIp`, `asn` e `asOrganization`. O piloto usa o formato público do IPinfo, com `ip` e `org`.
+
+Em **Portas da rede**, escolha até quatro equipamentos monitorados da sub-rede do agente e clique em **Verificar portas**. Preencha o campo opcional para testar apenas uma porta TCP de 1 a 65535. O painel lista as portas TCP que aceitaram conexão, os serviços associados por convenção e a lista de portas testadas.
+
+No piloto, **Personalizar painel** salva foto, capa, tema e cor escolhida no retângulo cromático na conta autenticada. Nos detalhes de um equipamento, o técnico pode pausar e retomar as sondagens automáticas e arquivar aparelhos sem resposta. **Fechar diagnóstico**, **Atualizar** e os atalhos do menu limpam o relatório em exibição.
+
+A seção **Portas externas** requer um verificador HTTPS executado em outra rede. Configure `MONITOR_EXTERNAL_PORT_WANS` como um objeto JSON com nomes e IPv4 públicos confirmados das WANs, `MONITOR_EXTERNAL_PORT_URL` com o endpoint e `MONITOR_EXTERNAL_PORT_TOKEN` com a credencial. O endpoint recebe POST com `ip_address` e `ports`, autentica por Bearer e devolve `results` como um objeto que associa cada número de porta a `open`, `refused` ou `no_response`. A porta interna e a externa podem ser diferentes.
+
+Com a URL `https://portchecker.io/api/query`, o piloto usa a API pública do PortChecker.io sem token. O serviço recebe o IPv4 da WAN selecionada e as portas solicitadas. O resultado negativo da API é exibido como **Inacessível no teste externo**, pois também inclui destinos sem resposta. Se o IP de uma WAN cadastrada manualmente mudar, revise esse cadastro antes de sondar.
+
+**Portas externas** também oferece a saída observada em **Saúde da internet**, com ASN e identificação de túnel quando disponíveis. Antes do teste, uma nova medição valida se o endereço observado continua disponível. WANs cadastradas manualmente aparecem como opções adicionais.
+
+No piloto local, a descoberta roda na sub-rede da interface LAN detectada a cada dois minutos. Endereços com resposta ICMP ou evidência local entram no inventário para sondagem automática. A primeira observação de estado aparece no ciclo de monitoramento seguinte.
+
+O piloto detecta a interface Ethernet ou Wi-Fi e deriva a sub-rede no início. Em redes mais amplas que /24, usa o bloco /24 do IPv4 local. Use `MONITOR_LAN_INTERFACE` para escolher a interface diante de mais de uma LAN. O MAC confirmado aparece junto ao equipamento e mantém o vínculo com seu nome quando o IP muda.
+
+O teste interno de portas permite escolher TCP ou UDP. Em UDP, uma resposta confirma alcance, uma recusa é reportada separadamente e o silêncio é inconclusivo. O teste SNMP não envia credenciais. O PortChecker.io permanece disponível para TCP externo.

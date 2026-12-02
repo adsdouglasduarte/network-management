@@ -1,5 +1,7 @@
 # Arquitetura
 
+Os parâmetros e os procedimentos vigentes estão no [guia de operação do piloto](OPERACAO-PILOTO.md).
+
 O agente coleta observações na rede autorizada e conserva estado e fila no SQLite. Envia dados por conexões HTTPS de saída para a API central. O protótipo da API será local; a etapa multi-tenant usará PostgreSQL com isolamento e auditoria antes do piloto. Dashboard e notificações consomem dados da API. O cliente dispensa portas de entrada e IP público.
 
 ```mermaid
@@ -166,3 +168,33 @@ O ensaio exporta papéis sem senhas e um dump de dados e schema, restaura em out
 A instalação por usuário separa a versão do código, a configuração e o SQLite em diretórios XDG. O instalador prepara uma versão pelo hash dos arquivos e troca o link ativo de forma atômica. Um alvo systemd agrupa sondagens, heartbeat e sincronização em processos independentes. O lançador lê configuração JSON, usa o banco instalado e rejeita o token se o arquivo tiver permissões além de 0600 ou 0400. O journal registra diagnósticos sem o token. O modo local usa a API em loopback. Com host remoto configurado, o transporte usa HTTPS com validação de certificado e nome, e a fila aguarda confirmação mesmo após indisponibilidade. O instalador também prepara unidades para o gerenciador systemd do sistema, com uma conta Linux sem privilégios e configuração e banco fora do código.
 
 O ensaio `check-local.sh --pilot` exercita o artefato instalado contra a API PostgreSQL por HTTPS. A API pode parar sem interromper a coleta local. Os eventos ficam no SQLite até a confirmação do servidor. A validação usa loopback, certificado descartável e um dispositivo fictício.
+
+O inventário de descoberta local guarda evidências por interface e sub-rede. Colisões são sinalizadas e o alias do operador tem precedência sobre o nome resolvido. A integração com cadastro ativo e PostgreSQL será feita em incremento separado. O diagnóstico passivo consulta iproute2 e NetworkManager.
+
+O cadastro monitorado pode ser ligado explicitamente a uma identidade descoberta. A descoberta seguinte aplica o IP novo quando confirma o mesmo MAC e conserva o ID do dispositivo. Antes de aceitar uma sondagem bem-sucedida, o agente confere o vizinho novamente. Um conflito impede a atribuição da sondagem. As atualizações de identidade são versionadas na fila local e enviadas ao PostgreSQL pelo agente autenticado. A GUI exibe MAC e incerteza de identidade e oferece renomeio quando configurada com permissão de edição.
+
+O diagnóstico da GUI usa uma API PostgreSQL habilitada explicitamente na máquina que roda o agente. A requisição escolhe um UUID de dispositivo ou o relatório geral do site. O servidor verifica sessão, site, interface e rota direta, executa ferramentas com argumentos fixos e limita o diagnóstico a um por vez. O relatório geral inclui até seis aparelhos. A execução remota no agente de outra máquina ainda não está implementada.
+
+### Validador de URL no piloto
+
+O painel usa `POST /api/diagnostics/url`, encaminhado pelo Vite à rota autenticada `/v1/sites/{site_id}/diagnostics/url` da API PostgreSQL no notebook. A rota requer o mesmo site configurado para diagnóstico local e compartilha seu limite de uma execução simultânea. A API aceita destinos públicos e retorna a evidência de DNS IPv4, TCP, TLS e HTTP, com estado e mensagem por etapa, a lista de IPv4 públicos aceitos e o IPv4 usado na conexão TCP.
+
+O diagnóstico consulta a rota local e executa ping, MTR e traceroute em paralelo com a verificação web ou TCP. As sondagens de rota usam o primeiro IPv4 público validado e o relatório identifica esse endereço separadamente do IPv4 que aceitou TCP. O intervalo de 20 pings é de 200 ms e os rastreios externos têm limite de 24 saltos.
+
+O diagnóstico geral combina os tipos de interfaces ativas informados pelo Linux com as conexões ativas do NetworkManager. A consulta ao Wi-Fi usa o cache existente do NetworkManager. Para um destino público, a consulta de rota identifica qual interface o sistema escolheu para aquele endereço.
+
+A capa consulta a rota autenticada `GET /v1/sites/{site_id}/diagnostics/internet` no worker local do piloto. O cache por processo limita a coleta a uma amostra por minuto e compartilha o resultado entre navegadores. Cada destino informa a rota e as métricas de ping observadas para seu próprio endereço.
+
+A consulta de saída guarda em memória apenas o IPv4 público observado, ASN, organização e a rota selecionada para o serviço de medição.
+
+A seção **Portas da rede** consulta `GET /v1/sites/{site_id}/diagnostics/ports` para listar o inventário elegível e envia até quatro UUIDs na mesma rota via POST, com uma porta TCP opcional. O servidor resolve os UUIDs no inventário do site e confere a sub-rede e a rota local antes das sondagens.
+
+O piloto usa arquivos SQLite privados para preferências por empresa e usuário, incluindo a cor RGB do painel e para pausas de monitoramento por dispositivo. A ação de pausa exige permissão de escrita no site. O processo de sondagem local consulta o controle a cada ciclo, antes de iniciar novas sondagens e antes de gravar a observação.
+
+A rota de portas externas aceita IPv4 públicos cadastrados no site ou confirmados pela medição de saída do agente e encaminha a solicitação autenticada ao verificador HTTPS configurado. O verificador próprio deve operar em outra rede e aplicar sua própria autorização dos destinos.
+
+O reconciliador local do piloto concilia a descoberta com o site e o agente no PostgreSQL pelo socket privado e publica o registro no SQLite após o cadastro central. O processo de sondagem em modo `--all-registered` relê o inventário em cada ciclo.
+
+O piloto deriva o escopo IPv4 de uma interface Ethernet ou Wi-Fi ativa ao iniciar. MACs confirmados dão continuidade ao UUID do inventário, e a troca de IP atualiza o dispositivo pelo UUID. A sondagem contínua verifica a identidade de vizinhança antes de registrar estado de dispositivos com MAC.
+
+O diagnóstico interno recebe o protocolo TCP ou UDP e mantém a validação de inventário e rota local. As sondagens UDP enviam um datagrama unicast para o endereço selecionado.

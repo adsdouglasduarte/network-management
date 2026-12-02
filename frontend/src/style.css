@@ -122,3 +122,109 @@ h2 { font-size: 21px; letter-spacing: -.025em; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
 }
+
+.rename-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.rename-form input { max-width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
+.rename-form p { flex-basis: 100%; }
+
+.diagnostic-tools, .diagnostic-panel { margin-bottom: 16px; }
+.diagnostic-body { padding: 0 20px 18px; overflow-wrap: anywhere; }
+.diagnostic-body p { margin-bottom: 8px; }
+.diagnostic-body li { margin: 5px 0; }
+.device-details > .button { margin: 8px 0; }
+
+.diagnostic-negative { color: #a51f34; font-weight: 700; }
+.diagnostic-warning {
+  color: #92172b;
+  background: #fff0f2;
+  border-left: 3px solid #c33249;
+  border-radius: 0 5px 5px 0;
+  padding: 5px 8px;
+  margin-top: 4px;
+}
+
+.url-diagnostic-form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.url-diagnostic-form > div { display: grid; gap: 4px; flex: 1 1 240px; max-width: 460px; }
+.url-diagnostic-form input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #a4b1bc;
+  border-radius: 6px;
+  font: inherit;
+}
+
+.internet-targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.internet-targets article { padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.internet-targets article h3 { margin: 0 0 6px; }
+
+.port-selection, .port-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.port-selection select, .port-selection input { min-height: 38px; max-width: 100%; padding: 6px; font: inherit; }
+
+.diagnostic-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+
+.account-profile { overflow: hidden; }
+.account-profile details { padding-top: 14px; }
+.account-profile summary { cursor: pointer; font-weight: 700; }
+.profile-brand { position: relative; min-height: 84px; background: var(--sidebar); }
+.profile-cover { display: block; width: 100%; height: clamp(120px, 22vw, 240px); object-fit: cover; }
+.profile-avatar { position: absolute; bottom: 8px; left: 16px; width: 68px; height: 68px; border: 3px solid var(--surface); border-radius: 50%; object-fit: cover; }
+.profile-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 14px 0 8px; }
+.profile-form label { display: grid; gap: 4px; max-width: 100%; }
+.profile-form input { max-width: 100%; }
+:root { --surface: #fff; --sidebar: #121c3a; }
+.sidebar { background: var(--sidebar); }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  color: #e9edf8;
+  background: #101524;
+  --surface: #1a2236;
+  --line: #39445e;
+  --muted: #b5bfd5;
+  --blue: #afc4ff;
+}
+:root[data-theme=dark] :is(.panel, .button, .metric, .incident-tabs button[aria-pressed=true], .skip-link) { background: var(--surface); }
+:root[data-theme=dark] :is(.device-details, .incident-tabs, .device:hover, .incident:hover, .device[aria-expanded=true]) { background: #242e48; }
+:root[data-theme=dark] :is(.filters input, .filters select, .port-selection input, .port-selection select, .url-diagnostic-form input) { background: #182136; color: inherit; }
+:root[data-theme=dark] .diagnostic-negative { color: #ffaebc; }
+
+:root {
+  --blue: color-mix(in srgb, var(--account-color, #3565eb) 44%, #111c32);
+  --sidebar: color-mix(in srgb, var(--account-color, #3565eb) 21%, #0c1326);
+}
+:root[data-theme=dark] {
+  --blue: color-mix(in srgb, var(--account-color, #3565eb) 37%, #fff);
+}
+.profile-form .profile-palette {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+}
+.profile-spectrum {
+  position: relative;
+  width: min(100%, 580px);
+  height: 112px;
+  border-radius: 6px;
+  cursor: crosshair;
+  touch-action: none;
+  background:
+    linear-gradient(#fff, transparent 50%, #000),
+    linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.profile-color-marker {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #111;
+  pointer-events: none;
+}
+.profile-form .profile-color-value { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
