@@ -143,3 +143,14 @@ No piloto LAN, a conta local existente permanece administrativa. Cada colaborado
 A política de senha do piloto aceita 8 a 128 caracteres. A senha de reset solicitada para colaboradores é temporária e permite somente a troca inicial e o encerramento da sessão.
 
 A área de faturamento começa com uma tela administrativa de consulta. Pagamentos, planos e regras comerciais dependem de definição posterior.
+
+
+## Propostas para homologação comercial
+
+Concentrar o primeiro fluxo pago no portal, com checkout hospedado, reconciliação por webhook e permissões atribuídas no servidor. Homologar um provedor e o instalador Linux ponta a ponta antes de ampliar as plataformas. Cotar uma VPS em São Paulo e avaliar os custos completos da implantação. Usar apps móveis como clientes da API depois da estabilização do portal e da revisão das regras das lojas. Os candidatos, alternativas e critérios de aceite estão no [plano de produção](PRODUCAO.md).
+
+A [integração em sandbox](MERCADO-PAGO.md) começa com Checkout Pro (Orders) na aplicação existente e valida Assinaturas em fluxo próprio.
+
+Para validar Checkout Pro no painel local, manter uma Order fictícia por instalação e consultar o estado sob demanda. Webhooks e regras de acesso por assinatura ficam para o módulo financeiro central.
+
+A API usa DB-IP ASN Lite como fonte local de ASN quando a resposta de origem não inclui número e organização. A atualização mensal valida a nova base antes de substituir a anterior.

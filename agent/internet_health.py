@@ -54,17 +54,27 @@ def health_status(targets):
     return "unconfirmed"
 
 
+def measure_public_ipv4(echo_url):
+    result = check_url(echo_url, public_ip_echo=True)
+    if echo_url == "https://ipinfo.io/json" and not result.get("public_ipv4"):
+        fallback = check_url("https://www.cloudflare.com/cdn-cgi/trace", public_ip_echo=True)
+        if fallback.get("public_ipv4"):
+            return {**fallback, "source": "Cloudflare"}
+    return {**result, "source": "IPinfo" if echo_url == "https://ipinfo.io/json" else None}
+
+
 def internet_health(wans, echo_url, extra=()):
     tunnels = kernel_tunnels() or {}
     with ThreadPoolExecutor(max_workers=len(TARGETS) + len(extra) + 1) as pool:
         jobs = [pool.submit(measure_destination, target, tunnels) for target in (*TARGETS, *extra)]
-        echo = pool.submit(check_url, echo_url, public_ip_echo=True) if echo_url else None
+        echo = pool.submit(measure_public_ipv4, echo_url) if echo_url else None
         targets = [job.result() for job in jobs]
         egress = echo.result() if echo else None
     return {
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "status": health_status(targets[:len(TARGETS)]),
         "public_ipv4": egress.get("public_ipv4") if egress else None,
+        "public_ipv4_source": egress.get("source") if egress and egress.get("public_ipv4") else None,
         "public_asn": egress.get("public_asn") if egress else None,
         "public_as_organization": egress.get("public_as_organization") if egress else None,
         "public_ipv4_status": "measured" if egress and egress.get("public_ipv4") else

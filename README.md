@@ -2,6 +2,13 @@
 
 Projeto independente para ajudar pequenos negócios sem TI dedicado a identificar equipamentos afetados, entender os sintomas observados e abrir chamados com evidências. O nome comercial está em aberto.
 
+## Documentação do piloto e da produção
+
+- [Operação do piloto](docs/OPERACAO-PILOTO.md) cobre acesso pela LAN, descoberta, diagnósticos, alertas, permissões e faturamento demonstrativo.
+- [Situação do projeto](docs/STATUS.md) registra o que foi entregue, validado e o que está em aberto.
+- [Plano de produção e distribuição](docs/PRODUCAO.md) detalha o portal, cadastro por e-mail, checkout, VPS, instaladores e apps Android/iOS.
+- [Arquitetura](docs/ARCHITECTURE.md) e [Decisões](docs/DECISIONS.md) registram os componentes e as escolhas técnicas.
+
 ## Reproduzir a verificação do ambiente
 
 Execute na raiz do projeto:
@@ -536,3 +543,7 @@ O administrador do piloto pela LAN pode cadastrar colaboradores e redefinir senh
 No painel HTTPS da LAN é possível **Sair** e **Alterar senha**. O administrador também pode revogar, restaurar e resetar acessos de colaboradores.
 
 No painel HTTPS da LAN, o administrador também pode abrir **Faturamento** para consultar a situação do piloto.
+
+O [guia Mercado Pago em sandbox](docs/MERCADO-PAGO.md) registra a aplicação validada, a configuração local e as regras de faturamento.
+
+A manutenção da base local de identificação da rede está no [guia de operação](docs/OPERACAO-PILOTO.md#atualização-da-base-local-de-asn).

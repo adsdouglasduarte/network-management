@@ -27,3 +27,17 @@ class InternetHealthTest(unittest.TestCase):
             {"name": "Reserva", "status": "unmeasured"},
         ])
         url.assert_not_called()
+
+    @patch("agent.internet_health.check_url")
+    def test_cloudflare_supplies_ipv4_when_ipinfo_is_rate_limited(self, check_url):
+        from agent.internet_health import measure_public_ipv4
+
+        check_url.side_effect = [
+            {"http_status": 429},
+            {"http_status": 200, "public_ipv4": "1.1.1.1", "public_asn": None},
+        ]
+        result = measure_public_ipv4("https://ipinfo.io/json")
+        self.assertEqual(result["public_ipv4"], "1.1.1.1")
+        self.assertEqual(result["source"], "Cloudflare")
+        self.assertIsNone(result["public_asn"])
+        self.assertEqual(check_url.call_count, 2)

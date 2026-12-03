@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .pilot_billing import BillingError, PilotBilling
 from .pilot_accounts import MIN_PASSWORD_LENGTH, TEMPORARY_PASSWORD, PilotAccounts, validate_password
 
 PORT = 5173
@@ -67,7 +68,7 @@ async def account_input(request, schema):
         raise HTTPException(422, "Confira os dados. A senha precisa ter de 8 a 128 caracteres.")
 
 
-def create_app(address, subnet, password, dist, *, accounts=None, site=None, admin_token=None, password_file=None):
+def create_app(address, subnet, password, dist, *, accounts=None, site=None, admin_token=None, password_file=None, billing=None):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     network = IPv4Network(subnet)
     authority = f"{address}:{PORT}"
@@ -132,11 +133,17 @@ def create_app(address, subnet, password, dist, *, accounts=None, site=None, adm
         if request.state.role != "administrator":
             raise HTTPException(403, "Apenas o administrador pode gerenciar colaboradores.")
 
-    @app.get("/api/pilot-billing")
+    @app.api_route("/api/pilot-billing", methods=["GET", "POST"])
     async def billing_status(request: Request):
         if request.state.role != "administrator":
             raise HTTPException(403, "Apenas o administrador pode acessar o faturamento.")
-        return {"status": "unconfigured", "plan": None}
+        if billing is None:
+            return {"status": "unconfigured", "plan": None}
+        try:
+            return await run_in_threadpool(billing.status, create=request.method == "POST")
+        except BillingError as exc:
+            raise HTTPException(502, str(exc))
+
 
     @app.get("/api/pilot-account")
     async def account_role(request: Request):
@@ -356,7 +363,8 @@ def main():
     accounts = PilotAccounts(dsn, UUID(os.environ["MONITOR_PILOT_WEB_TENANT"])) if dsn else None
     site = UUID(os.environ["MONITOR_PILOT_WEB_SITE"]) if accounts else None
     app = create_app(args.address, args.subnet, password, Path("frontend/dist").resolve(),
-                     accounts=accounts, site=site, admin_token=root / "dashboard.token", password_file=password_file)
+                     accounts=accounts, site=site, admin_token=root / "dashboard.token", password_file=password_file,
+                     billing=PilotBilling(root.parent / ".env.mercadopago.test", root / "billing-sandbox.sqlite3"))
     uvicorn.run(app, host=str(args.address), port=PORT, proxy_headers=False,
                 ssl_certfile=cert, ssl_keyfile=key, access_log=False)
 

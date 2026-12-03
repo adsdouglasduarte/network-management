@@ -23,6 +23,7 @@ from agent.pilot_controls import device_controls
 from agent.port_report import port_report
 from agent.url_check import check_url
 
+from .asn_database import database_path, enrich_asn
 from .api import (
     EventBatch, EventReceipt, Heartbeat, HeartbeatReceipt, RequestError,
     SnapshotBatch, SnapshotReceipt, error, invalid_credentials, read_json,
@@ -340,7 +341,7 @@ def create_app(
         nonlocal internet_cache, internet_expires, internet_extra
         with internet_lock:
             if force or internet_cache is None or extra != internet_extra or monotonic() >= internet_expires:
-                internet_cache = internet_health(wan_names, echo_url, extra)
+                internet_cache = enrich_asn(internet_health(wan_names, echo_url, extra), database_path())
                 internet_extra = extra
                 internet_expires = monotonic() + 60
             return internet_cache

@@ -8,7 +8,9 @@ type Overview = {
   observed_at: string
   status: 'online' | 'degraded' | 'unconfirmed'
   public_ipv4: string | null
+  public_ipv4_source?: string | null
   public_asn: number | null
+  public_asn_source?: string | null
   public_as_organization: string | null
   public_ipv4_status: 'measured' | 'unavailable' | 'unconfigured'
   public_ipv4_route: Route | null
@@ -102,10 +104,17 @@ onUnmounted(() => {
     </header>
     <div v-if="report" class="diagnostic-body">
       <p><strong>IPv4 público de saída</strong> · {{ report.public_ipv4 ??
-        (report.public_ipv4_status === 'unconfigured' ? 'Consulta ainda não configurada' : 'Sem medição') }}</p>
+        (report.public_ipv4_status === 'unconfigured' ? 'Consulta ainda não configurada' : 'Sem medição') }}
+        <span v-if="report.public_ipv4_source" class="secondary"> · {{ report.public_ipv4_source }}</span>
+      </p>
       <p v-if="report.public_ipv4">
-        <strong>AS da saída</strong> · {{ report.public_asn ? `AS${report.public_asn}` : 'ASN sem medição' }}
-        <span v-if="report.public_as_organization"> · {{ report.public_as_organization }}</span>
+        <strong>Rede de saída</strong> · <template v-if="report.public_asn && report.public_as_organization">
+          {{ report.public_as_organization }} · AS{{ report.public_asn }}
+          <span v-if="report.public_asn_source" class="secondary"> · {{ report.public_asn_source }}</span>
+        </template><template v-else>Sem identificação</template>
+      </p>
+      <p v-if="report.public_asn_source === 'DB-IP'" class="secondary">
+        <a href="https://db-ip.com">IP Geolocation by DB-IP</a>
       </p>
       <p v-if="report.public_ipv4_route" class="secondary">{{ formatRoute(report.public_ipv4_route) }}</p>
       <p v-if="report.can_edit_targets && !editing">

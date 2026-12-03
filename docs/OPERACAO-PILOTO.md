@@ -112,7 +112,7 @@ Para simular a regra com 185 ms e 15% de perda sem alterar a conexão ou enviar 
 
 ## Acesso autenticado pela LAN
 
-O piloto pode publicar o build do painel em HTTPS no IPv4 da interface local, na porta 5173. A escuta de desenvolvimento permanece em `http://127.0.0.1:5173/`. O servidor HTTPS aceita origens IPv4 da sub-rede selecionada e solicita a credencial de acesso `douglas`. Essa credencial dá acesso ao perfil operacional do piloto. O cadastro de usuários e as permissões individuais continuam em evolução.
+O piloto pode publicar o build do painel em HTTPS no IPv4 da interface local, na porta 5173. A escuta de desenvolvimento permanece em `http://127.0.0.1:5173/`. O servidor HTTPS aceita origens IPv4 da sub-rede selecionada e usa login individual. A conta administrativa inicial é `douglas`.
 
 A opção local é ativada pelo arquivo `.env.pilot/lan-enabled`. O primeiro início cria a senha em `.env.pilot/lan-password`, com acesso restrito ao usuário do serviço. No notebook, execute `cat .env.pilot/lan-password` na pasta do projeto para consultá-la. O certificado em `.env.pilot/lan-<IPv4>.crt` é público. A chave `.key` é privada. Confira o certificado no cliente pelo arquivo confiável transferido do notebook. Para ver a impressão digital, use `openssl x509 -in .env.pilot/lan-<IPv4>.crt -noout -fingerprint -sha256`. O certificado é autoassinado e o navegador pode pedir confirmação ou exigir importação, dependendo do aparelho.
 
@@ -137,3 +137,20 @@ Abra o painel HTTPS pela LAN e entre com seu usuário e sua senha. Todos os usu�
 Em **Colaboradores**, o administrador pode criar contas, revogar ou restaurar acesso e resetar senhas. O reset coloca a senha temporária `12345678` e encerra as sessões anteriores. No próximo login, o colaborador precisa substituir essa senha antes de abrir o painel. Resetar a senha de um colaborador revogado preserva a revogação até o administrador restaurar o acesso. A tela de login e a gestão de contas ficam no endereço HTTPS da LAN. A escuta de desenvolvimento no loopback continua local.
 
 O menu **Faturamento** é exclusivo do administrador e mostra a situação inicial de cobrança e plano.
+
+
+O gateway da LAN e o instalador de serviço deste guia descrevem o ambiente de testes atual. Veja o [plano de produção](PRODUCAO.md) para o portal público, a migração para VPS, o checkout e a distribuição de instaladores.
+
+Quando o IPinfo não devolve um IPv4 público, o painel tenta medir pela Cloudflare e mostra a fonte da leitura. A Cloudflare fornece o endereço, enquanto ASN e operadora ficam sem medição até o IPinfo responder com esses dados.
+
+## Atualização da base local de ASN
+
+A API central usa a base DB-IP ASN Lite para complementar a medição quando o provedor de IPv4 não fornece ASN e organização. No piloto, o caminho padrão é `.env.pilot/dbip-asn-lite.mmdb`. Em outro servidor, defina `MONITOR_DBIP_ASN_MMDB` no ambiente da API e use o mesmo caminho no atualizador. A API relê o arquivo nas novas medições, respeitando o cache de 60 s.
+
+Na raiz do projeto, com as dependências PostgreSQL instaladas no ambiente virtual, execute mensalmente:
+
+```sh
+.venv/bin/python -m backend.update_asn_database
+```
+
+Use `--month YYYY-MM` para selecionar uma edição específica. O comando valida o download e substitui o arquivo atomicamente. Uma falha preserva a versão anterior. O painel mostra o fornecedor do IPv4 e o do ASN separadamente. Sem identificação, o endereço e a conectividade continuam visíveis. [DB-IP ASN Lite e licença CC BY 4.0](https://db-ip.com/db/download/ip-to-asn-lite)

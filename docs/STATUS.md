@@ -222,7 +222,7 @@ Os tempos vigentes, as regras de alerta e os procedimentos de uso estão no [gui
 
 - Queda, recuperação e descoberta têm ícones distintos e incluem nome, IP, MAC e horário de Brasília. O IP e o MAC vêm do inventário na preparação da mensagem. Identificadores ausentes são indicados no texto.
 - Novas descobertas entram na fila quando o MAC é confirmado. Uma redescoberta ou mudança de IP de um MAC conhecido não gera outro aviso. Equipamentos já cadastrados antes do incremento não geram aviso retroativo.
-- Latência, perda de pacotes e possível queda da internet continuam pendentes.
+- Os alertas seguintes foram entregues nos incrementos abaixo.
 
 ### Aviso de retorno da internet
 
@@ -249,3 +249,16 @@ O painel HTTPS da LAN agora tem login com sessão, botão **Sair**, troca de sen
 ### Faturamento no piloto
 
 O administrador pode abrir o menu **Faturamento** pela LAN. A página indica cobrança por configurar e plano a definir. O servidor rejeita acesso de colaboradores. Métodos de pagamento, valores e regras comerciais serão definidos em etapa posterior.
+
+
+## Preparação da produção comercial
+
+O [roteiro de produção](PRODUCAO.md) descreve a landing page, o cadastro por e-mail, o checkout hospedado, a liberação de downloads, a VPS, os instaladores para Linux, Windows e macOS e os apps Android e iOS.
+
+A revisão do piloto local está prevista para 31/12/2026. A confirmação no Telegram do aviso de perda parcial por equipamento e a validação visual em celular e TV continuam pendentes. O piloto externo ainda depende de um local autorizado e de um endpoint HTTPS de homologação. O faturamento atual é uma tela administrativa demonstrativa. O próximo marco proposto é fechar o piloto, aprovar o orçamento e homologar cadastro, assinatura e ativação de um agente Linux.
+
+Em 03/12/2026, o MCP confirmou acesso à aplicação Monitor-redes. A [configuração de sandbox](MERCADO-PAGO.md) foi preparada. A consulta de leitura autenticada à API retornou HTTP 200 com boleto e cartão de crédito. O identificador Pix não apareceu nessa consulta. Checkout sandbox, disponibilidade de Pix e API de Assinaturas continuam pendentes.
+
+O faturamento HTTPS do piloto passou a oferecer uma Order de R$ 10,00 em sandbox. A criação e a consulta foram validadas no serviço local e a segunda solicitação retornou a mesma Order. A versão atual aceita uma Order de teste por instalação.
+
+O piloto passou a consultar DB-IP ASN Lite localmente para completar ASN e organização, inclusive quando a Cloudflare mede o IPv4.

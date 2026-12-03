@@ -214,3 +214,26 @@ O gateway HTTPS da LAN emite sessões PostgreSQL individuais para colaboradores 
 O gateway LAN usa cookies de sessão seguros e mantém as sessões do navegador em memória. Operações de escrita verificam a origem HTTPS. Revogação e reset invalidam as sessões do colaborador no gateway e no PostgreSQL.
 
 O gateway HTTPS oferece uma rota de leitura para a situação inicial de faturamento e exige uma sessão administrativa.
+
+
+## Arquitetura proposta para produção
+
+```mermaid
+flowchart LR
+    C[Cliente no navegador] --> W[Landing page e portal]
+    W --> API[API central]
+    M[App Android ou iOS] --> API
+    A[Agente na rede do cliente] -->|HTTPS de saída| API
+    API --> DB[(PostgreSQL privado)]
+    W -->|Checkout| P[Provedor de pagamento]
+    P -->|Webhook validado| API
+    API -->|Liberação de download| D[Armazenamento de instaladores]
+```
+
+O [plano de produção](PRODUCAO.md) detalha a sequência. O servidor central autentica contas e agentes, recebe dados e gerencia assinaturas. O agente executa as sondagens na rede autorizada. Um checkout confirmado e uma credencial temporária de ativação vinculam o instalador ao local do cliente. A API central precisa ser desacoplada das rotinas de diagnóstico que hoje rodam junto ao agente no piloto.
+
+A [preparação para Mercado Pago](MERCADO-PAGO.md) preserva o faturamento demonstrativo e propõe conciliação no backend central, sem dependência do MCP em execução.
+
+O faturamento de teste do gateway LAN usa o Access Token do arquivo local de sandbox, verifica a identidade vendedora e grava uma chave estável de idempotência e a Order no SQLite do piloto. As consultas usam a API oficial diretamente.
+
+A saúde da internet enriquece o IPv4 observado consultando localmente a base DB-IP ASN Lite no servidor central. O resultado conserva a fonte do IPv4 e identifica a fonte do ASN.
