@@ -27,12 +27,15 @@ def reconcile(db, connection, tenant, site, agent, report):
         local.execute("BEGIN IMMEDIATE")
         with connection.transaction():
             rows = connection.execute("""
-                SELECT id, host(ip_address), inventory_mac FROM monitor.devices
+                SELECT id, host(ip_address), inventory_mac, inventory_state FROM monitor.devices
                 WHERE tenant_id=%s AND site_id=%s AND agent_id=%s
             """, (tenant, site, agent)).fetchall()
-            by_ip = {address: (identifier, mac) for identifier, address, mac in rows if address and not mac}
-            by_mac = {mac: (identifier, address) for identifier, address, mac in rows if mac}
-            occupied = {address for _, address, mac in rows if mac}
+            by_ip = {
+                address: (identifier, state)
+                for identifier, address, mac, state in rows if address and not mac
+            }
+            by_mac = {mac: (identifier, address) for identifier, address, mac, _ in rows if mac}
+            occupied = {address for _, address, mac, _ in rows if mac}
             confirmed = {address: mac for address, mac, _ in observations if mac and counts[mac] == 1}
             for old_mac, (identifier, address) in by_mac.items():
                 if address in confirmed and confirmed[address] != old_mac:
@@ -46,11 +49,13 @@ def reconcile(db, connection, tenant, site, agent, report):
                 if mac and counts[mac] != 1:
                     continue
                 previous = by_mac.get(mac) if mac else None
+                first_discovery = False
                 if previous is None:
                     legacy = by_ip.pop(address, None)
                     if legacy is None and not mac and address in occupied:
                         continue
                     if legacy is None:
+                        first_discovery = True
                         identifier = uuid4()
                         name = "Roteador" if gateway else f"Dispositivo {address}"
                         connection.execute("""
@@ -59,7 +64,8 @@ def reconcile(db, connection, tenant, site, agent, report):
                         """, (tenant, site, agent, identifier, name, address))
                         added += 1
                     else:
-                        identifier = legacy[0]
+                        identifier, state = legacy
+                        first_discovery = state == "unconfirmed"
                 else:
                     identifier = previous[0]
                 if mac:
@@ -70,6 +76,12 @@ def reconcile(db, connection, tenant, site, agent, report):
                                 ELSE inventory_updated_at END
                         WHERE tenant_id=%s AND id=%s
                     """, (address, mac, address, tenant, identifier))
+                    if first_discovery:
+                        connection.execute("""
+                            INSERT INTO monitor.alerts
+                                (tenant_id, site_id, agent_id, device_id, event_id, kind, observed_at)
+                            VALUES (%s,%s,%s,%s,%s,'discovery',statement_timestamp())
+                        """, (tenant, site, agent, identifier, uuid4()))
                     local.execute("""
                         INSERT INTO pilot_lan_identities VALUES (?, ?, ?, ?, 'confirmed')
                         ON CONFLICT(device_id) DO UPDATE SET mac=excluded.mac, interface=excluded.interface,

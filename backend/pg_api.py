@@ -14,6 +14,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from agent.diagnostic_report import Scope, diagnose_network
@@ -27,6 +28,7 @@ from .api import (
     SnapshotBatch, SnapshotReceipt, error, invalid_credentials, read_json,
 )
 from .external_ports import available_wans, configured_wans, verifier_ready, verifier_url, verify_ports
+from .internet_targets import TargetList, load_targets
 from .pilot_profile import PilotProfile, account_profile
 from .pg_ingestion import ingest_batch
 from .pg_inventory import IdentityBatch, ingest_identity
@@ -332,11 +334,14 @@ def create_app(
         finally:
             diagnostic_slot.release()
 
-    def observed_internet(*, force=False):
-        nonlocal internet_cache, internet_expires
+    internet_extra = ()
+
+    def observed_internet(*, force=False, extra=()):
+        nonlocal internet_cache, internet_expires, internet_extra
         with internet_lock:
-            if force or internet_cache is None or monotonic() >= internet_expires:
-                internet_cache = internet_health(wan_names, echo_url)
+            if force or internet_cache is None or extra != internet_extra or monotonic() >= internet_expires:
+                internet_cache = internet_health(wan_names, echo_url, extra)
+                internet_extra = extra
                 internet_expires = monotonic() + 60
             return internet_cache
 
@@ -438,6 +443,33 @@ def create_app(
         finally:
             diagnostic_slot.release()
 
+    @app.put("/v1/sites/{site_id}/diagnostics/internet")
+    async def save_internet_targets(
+        site_id: UUID, request: Request,
+        authorization: Annotated[list[str] | None, Header()] = None,
+        x_monitor_diagnostic: Annotated[str | None, Header()] = None,
+    ):
+        if x_monitor_diagnostic != "1":
+            raise HTTPException(403, "Ação de diagnóstico inválida.")
+        try:
+            payload = TargetList.model_validate(await read_json(request, 8192))
+        except ValidationError:
+            raise HTTPException(422, "Informe até dois nomes com uma URL HTTP/HTTPS ou IPv4 público válido.")
+        connection, candidate, digest = connect(authorization)
+        with connection:
+            member = authenticate(connection, candidate, digest)
+            tenant = member["tenant_id"]
+            require_site(connection, tenant, site_id)
+            if not diagnostics or site_id != diagnostics[0]:
+                raise HTTPException(404, "Medição de internet indisponível neste site.")
+            if member["member_role"] not in WRITERS:
+                raise HTTPException(403, "Seu papel não permite alterar os serviços monitorados.")
+            connection.execute("""
+                INSERT INTO monitor.internet_targets (tenant_id, site_id, targets) VALUES (%s,%s,%s)
+                ON CONFLICT (tenant_id, site_id) DO UPDATE SET targets=excluded.targets
+            """, (tenant, site_id, Jsonb(payload.model_dump()["targets"])))
+        return payload
+
     @app.get("/v1/sites/{site_id}/diagnostics/internet")
     def internet_overview(
         site_id: UUID,
@@ -452,7 +484,10 @@ def create_app(
             require_site(connection, member["tenant_id"], site_id)
             if not diagnostics or site_id != diagnostics[0]:
                 raise HTTPException(404, "Medição de internet indisponível neste site.")
-        return observed_internet()
+            extras = load_targets(connection, member["tenant_id"], site_id)
+        extra = tuple((item["name"], item["destination"]) for item in extras)
+        return {**observed_internet(extra=extra), "extra_targets": extras,
+                "can_edit_targets": member["member_role"] in WRITERS}
 
     @app.post("/v1/sites/{site_id}/diagnostics/url")
     def run_url_diagnostic(

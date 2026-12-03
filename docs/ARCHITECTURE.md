@@ -198,3 +198,19 @@ O reconciliador local do piloto concilia a descoberta com o site e o agente no P
 O piloto deriva o escopo IPv4 de uma interface Ethernet ou Wi-Fi ativa ao iniciar. MACs confirmados dão continuidade ao UUID do inventário, e a troca de IP atualiza o dispositivo pelo UUID. A sondagem contínua verifica a identidade de vizinhança antes de registrar estado de dispositivos com MAC.
 
 O diagnóstico interno recebe o protocolo TCP ou UDP e mantém a validação de inventário e rota local. As sondagens UDP enviam um datagrama unicast para o endereço selecionado.
+
+Os destinos públicos adicionais da saúde da internet são persistidos em `monitor.internet_targets`, com chave por empresa e local e política de isolamento no PostgreSQL. A edição exige papel operacional. O processo do piloto usa a mesma configuração e grava os alertas de qualidade na fila existente, com as medições do evento.
+
+O acesso opcional pela LAN tem um servidor HTTPS separado que publica o build do painel, autentica o navegador, restringe a origem à sub-rede local e encaminha apenas as rotas de API do painel. A sessão operacional PostgreSQL permanece no proxy local.
+
+O menu Tutorial faz parte do frontend Vue servido pelo piloto local e pelo acesso HTTPS na LAN. Os diagramas e os passos são renderizados no navegador.
+
+A visão para TV compartilha a coleta periódica do painel e usa os mesmos totais e incidentes em aberto. A seleção da vista é local ao navegador.
+
+A sondagem adicional de ICMP do piloto viaja como campo opcional nos snapshots existentes. O PostgreSQL mantém o estado de deduplicação por equipamento e insere o evento de perda parcial na mesma fila Telegram.
+
+O gateway HTTPS da LAN emite sessões PostgreSQL individuais para colaboradores com papel técnico. Os hashes scrypt dos colaboradores são isolados no cadastro do piloto e a redefinição revoga as sessões na mesma transação. As operações de gerenciamento exigem a credencial administrativa no gateway.
+
+O gateway LAN usa cookies de sessão seguros e mantém as sessões do navegador em memória. Operações de escrita verificam a origem HTTPS. Revogação e reset invalidam as sessões do colaborador no gateway e no PostgreSQL.
+
+O gateway HTTPS oferece uma rota de leitura para a situação inicial de faturamento e exige uma sessão administrativa.

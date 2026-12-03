@@ -24,7 +24,7 @@ class PilotDiscoveryTest(unittest.TestCase):
             with open_database(path) as local:
                 device, = list_devices(local)
             self.assertEqual(device["ip_address"], "192.168.18.15")
-            result.fetchall.return_value = [(device["id"], device["ip_address"], None)]
+            result.fetchall.return_value = [(device["id"], device["ip_address"], None, "unconfirmed")]
             self.assertEqual(reconcile(path, central, *scope, report), 0)
             with open_database(path) as local:
                 self.assertEqual(list_devices(local), [device])
@@ -33,7 +33,7 @@ class PilotDiscoveryTest(unittest.TestCase):
         central = MagicMock()
         tenant, site, agent, existing = [uuid4() for _ in range(4)]
         original_mac = "02:00:00:00:00:15"
-        central.execute.return_value.fetchall.return_value = [(existing, "192.168.18.15", original_mac)]
+        central.execute.return_value.fetchall.return_value = [(existing, "192.168.18.15", original_mac, "confirmed")]
         report = {"interface": "wlan0", "subnet": "192.168.18.0/24", "hosts": [
             {"ip": "192.168.18.15", "mac": "02:00:00:00:00:16", "mac_confirmed": True, "gateway": False},
             {"ip": "192.168.18.20", "mac": original_mac, "mac_confirmed": True, "gateway": False},
@@ -41,6 +41,12 @@ class PilotDiscoveryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "agent.sqlite")
             self.assertEqual(reconcile(path, central, tenant, site, agent, report), 1)
+            alerts = [
+                call.args[1] for call in central.execute.call_args_list
+                if "INSERT INTO monitor.alerts" in call.args[0]
+            ]
+            self.assertEqual(len(alerts), 1)
+            self.assertNotEqual(alerts[0][3], existing)
             with open_database(path) as local:
                 rows = {row["ip_address"]: row["id"] for row in list_devices(local)}
             self.assertEqual(rows["192.168.18.20"], str(existing))

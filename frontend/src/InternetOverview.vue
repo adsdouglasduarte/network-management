@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { pingWarnings, type ProbeResult } from './diagnostics.ts'
 
 type Route = { interface: string; gateway: string | null; tunnel: string | null }
+type Extra = { name: string; destination: string }
 type Overview = {
   observed_at: string
   status: 'online' | 'degraded' | 'unconfirmed'
@@ -11,11 +12,17 @@ type Overview = {
   public_as_organization: string | null
   public_ipv4_status: 'measured' | 'unavailable' | 'unconfigured'
   public_ipv4_route: Route | null
-  targets: { name: string; route: Route | null; ping: ProbeResult['ping']; http_status: number | null }[]
+  extra_targets: Extra[]
+  can_edit_targets: boolean
+  targets: { name: string; destination: string; route: Route | null; ping: ProbeResult['ping']; http_status: number | null }[]
   wans: { name: string; status: 'unmeasured' }[]
 }
 const labels = { online: 'Conectada', degraded: 'Degradada', unconfirmed: 'Conectividade não confirmada' }
 const report = ref<Overview | null>(null)
+const editing = ref(false)
+const saving = ref(false)
+const error = ref('')
+const rows = ref<Extra[]>([])
 const stale = ref(false)
 let refreshTimer: ReturnType<typeof setTimeout>
 let controller: AbortController | undefined
@@ -25,19 +32,50 @@ function formatRoute(route: Route) {
   return [route.interface, route.gateway && `Gateway ${route.gateway}`, route.tunnel && `Túnel ${route.tunnel}`].filter(Boolean).join(' · ')
 }
 
-async function refresh() {
-  controller = new AbortController()
+function edit() {
+  rows.value = (report.value?.extra_targets ?? []).map((item) => ({ ...item }))
+  error.value = ''
+  editing.value = true
+}
+
+async function save() {
+  saving.value = true
+  error.value = ''
   try {
     const response = await fetch('/api/diagnostics/internet', {
-      headers: { 'X-Monitor-Diagnostic': '1' }, signal: controller.signal,
+      method: 'PUT',
+      headers: { 'X-Monitor-Diagnostic': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targets: rows.value }),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(typeof body.detail === 'string' ? body.detail : 'Não foi possível salvar os serviços.')
+    }
+    editing.value = false
+    clearTimeout(refreshTimer)
+    controller?.abort()
+    await refresh()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Não foi possível salvar os serviços.'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function refresh() {
+  const request = new AbortController()
+  controller = request
+  try {
+    const response = await fetch('/api/diagnostics/internet', {
+      headers: { 'X-Monitor-Diagnostic': '1' }, signal: request.signal,
     })
     if (!response.ok) throw new Error()
     report.value = await response.json()
     stale.value = false
   } catch {
-    stale.value = true
+    if (!request.signal.aborted) stale.value = true
   } finally {
-    if (!stopped) refreshTimer = setTimeout(refresh, 60_000)
+    if (!stopped && controller === request) refreshTimer = setTimeout(refresh, 60_000)
   }
 }
 
@@ -70,9 +108,27 @@ onUnmounted(() => {
         <span v-if="report.public_as_organization"> · {{ report.public_as_organization }}</span>
       </p>
       <p v-if="report.public_ipv4_route" class="secondary">{{ formatRoute(report.public_ipv4_route) }}</p>
+      <p v-if="report.can_edit_targets && !editing">
+        <button type="button" @click="edit">Editar serviços monitorados</button>
+      </p>
+      <form v-if="editing" class="diagnostic-body" @submit.prevent="save">
+        <p>Google e Cloudflare são padrão. Adicione até dois serviços com URL HTTP/HTTPS ou IPv4 público.</p>
+        <fieldset :disabled="saving">
+          <div v-for="(row, index) in rows" :key="index">
+            <label>Nome <input v-model.trim="row.name" required maxlength="80" /></label>
+            <label>URL ou IPv4 público <input v-model.trim="row.destination" required maxlength="512" /></label>
+            <button type="button" @click="rows.splice(index, 1)">Remover</button>
+          </div>
+          <button v-if="rows.length < 2" type="button" @click="rows.push({ name: '', destination: '' })">Adicionar serviço</button>
+          <button type="submit">Salvar</button>
+          <button type="button" @click="editing = false">Cancelar</button>
+        </fieldset>
+        <p v-if="error" role="alert" class="diagnostic-negative">{{ error }}</p>
+      </form>
       <div class="internet-targets">
-        <article v-for="target in report.targets" :key="target.name">
+        <article v-for="(target, index) in report.targets" :key="index">
           <h3>{{ target.name }}</h3>
+          <p class="secondary">{{ target.destination }}</p>
           <p v-if="target.route" class="secondary">{{ formatRoute(target.route) }}</p>
           <p v-else class="secondary">Rota não identificada</p>
           <p>
@@ -82,8 +138,8 @@ onUnmounted(() => {
             </span>
           </p>
           <p v-if="target.ping.status === 'no_reply'" class="secondary">ICMP sem resposta</p>
-          <p :class="{ 'diagnostic-negative': target.http_status == null }">
-            {{ target.http_status == null ? 'HTTPS sem resposta HTTP' : `HTTPS · HTTP ${target.http_status}` }}
+          <p v-if="target.destination.includes('://')" :class="{ 'diagnostic-negative': target.http_status == null }">
+            {{ target.http_status == null ? 'Sem resposta HTTP' : `HTTP ${target.http_status}` }}
           </p>
         </article>
         <article v-for="wan in report.wans" :key="wan.name">

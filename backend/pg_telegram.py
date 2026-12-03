@@ -71,6 +71,11 @@ def claim(connection, tenant, agent, destination):
         alert = cursor.execute("""
             SELECT s.event_id, s.kind, s.observed_at,
                    COALESCE(d.name, 'Dispositivo ' || left(d.id::text, 8)) AS device,
+                   to_jsonb(s)->>'internet_started_at' AS internet_started_at,
+                   to_jsonb(s)->'internet_quality' AS internet_quality,
+                   (to_jsonb(s)->>'device_icmp_replies')::integer AS device_icmp_replies,
+                   host(d.ip_address) AS ip,
+                   to_jsonb(d)->>'inventory_mac' AS mac,
                    (t.retry_at > statement_timestamp()) AS waiting
             FROM monitor.alerts s
             JOIN monitor.telegram_binding b ON (b.tenant_id, b.agent_id) = (s.tenant_id, s.agent_id)
@@ -84,7 +89,7 @@ def claim(connection, tenant, agent, destination):
               AND s.created_at >= b.enabled_at
               AND s.observed_at > statement_timestamp() - interval '180 seconds'
               AND (t.state IS NULL OR t.state = 'retry')
-              AND (s.kind = 'outage' OR outage.state = 'sent')
+              AND (s.kind IN ('outage', 'discovery', 'internet_recovered', 'internet_quality', 'device_loss') OR outage.state = 'sent')
               AND NOT EXISTS (
                   SELECT 1 FROM monitor.alert_silences z WHERE (z.tenant_id, z.device_id) = (s.tenant_id, s.device_id)
                   AND (statement_timestamp() >= z.starts_at AND statement_timestamp() < z.ends_at)

@@ -46,6 +46,9 @@ PYTHONPATH=. .venv/bin/python .env.pilot/start-telegram.py
 
 Cole o token no prompt oculto, informe o ID do chat privado autorizado e confirme com `SIM`. O emissor fica no terminal e precisa ser iniciado novamente depois que o processo for encerrado. Verifique o campo `status` na saída para confirmar o envio.
 
+As mensagens incluem nome, IPv4 e MAC do inventário e hora da observação em `America/Sao_Paulo`. A primeira descoberta com MAC confirmado gera um aviso próprio. Trocas de IP de MACs conhecidos não disparam esse aviso. Valem o vínculo do chat, o silêncio e a janela de 180 s da fila. O emissor precisa estar ativo para processar o aviso dentro dessa janela.
+
+
 ## Diagnóstico e qualidade da conexão
 
 - Diagnóstico geral cobre o gateway e até seis dispositivos elegíveis. Diagnóstico individual exibe o aparelho selecionado. Cada ping de diagnóstico envia 20 pacotes com intervalo de 200 ms, espera de resposta de 1 s e limite de 10 s para o comando. O relatório inclui perda, RTT mínimo, médio e máximo e jitter calculado pela diferença média entre RTTs consecutivos.
@@ -92,3 +95,45 @@ python3 scripts/pilot-report.py --since 2026-12-01T00:38:06-03:00
 ```
 
 O monitoramento e a descoberta dependem de o notebook estar ligado e de o serviço estar em execução. A revisão do piloto de 30 dias está prevista para 31/12/2026. O arquivamento automático de visitantes é uma pendência independente da duração do piloto.
+
+## Aviso de retorno da internet
+
+O piloto coleta a cada 30 s com o painel aberto ou fechado. A coleta testa o gateway IPv4 na interface LAN e reaproveita os testes públicos de Google e Cloudflare. O aviso exige uma leitura disponível seguida de duas leituras sem resposta externa com gateway acessível. A primeira leitura sem resposta define o início observado. A primeira conexão TCP ou resposta HTTP após a falha define o retorno observado. A mensagem é enviada ao voltar a conectividade e inclui início, retorno, duração aproximada e gateway.
+
+Gateway sem resposta, resultado externo incerto, troca de gateway, intervalo maior que 60 s entre amostras ou reinício interrompem a sequência. O gateway precisa constar no inventário local para associar o aviso à fila do piloto. A duração é medida pelas amostras e os destinos verificam o caminho de saída efetivamente usado pelo agente. Telemetria individual da WAN continua necessária para atribuir a ocorrência a um link específico. Para validar no piloto, mantenha o agente e a LAN ativos e desligue somente a WAN por 90 s depois de confirmar acesso à internet.
+
+## Qualidade e serviços adicionais
+
+Em **Saúde da internet**, use **Editar serviços monitorados** para cadastrar até dois destinos públicos por local. Cada entrada tem nome e URL HTTP/HTTPS em porta padrão ou IPv4 público. URLs são verificadas via HTTP e ICMP quando há rota, e IPs isolados via ICMP. O servidor revalida os IPv4 resolvidos em cada consulta. Google e Cloudflare continuam como referências para o estado geral e o aviso de retorno.
+
+O agente faz uma leitura a cada 30 s, com 20 pacotes por destino. Em duas amostras seguidas do mesmo destino com latência média de pelo menos 100 ms ou perda de pelo menos 10%, o Telegram mostra a média, a perda e a contagem de respostas. A regra exige alguma resposta ICMP e acesso externo observado. Uma amostra normal libera novo aviso para aquele destino. A falta total de ICMP pode indicar bloqueio do protocolo e não gera por si só um aviso de qualidade.
+
+Para simular a regra com 185 ms e 15% de perda sem alterar a conexão ou enviar ao Telegram, execute `.venv/bin/python -m unittest discover -s tests -p test_pilot_internet.py -v`.
+
+## Acesso autenticado pela LAN
+
+O piloto pode publicar o build do painel em HTTPS no IPv4 da interface local, na porta 5173. A escuta de desenvolvimento permanece em `http://127.0.0.1:5173/`. O servidor HTTPS aceita origens IPv4 da sub-rede selecionada e solicita a credencial de acesso `douglas`. Essa credencial dá acesso ao perfil operacional do piloto. O cadastro de usuários e as permissões individuais continuam em evolução.
+
+A opção local é ativada pelo arquivo `.env.pilot/lan-enabled`. O primeiro início cria a senha em `.env.pilot/lan-password`, com acesso restrito ao usuário do serviço. No notebook, execute `cat .env.pilot/lan-password` na pasta do projeto para consultá-la. O certificado em `.env.pilot/lan-<IPv4>.crt` é público. A chave `.key` é privada. Confira o certificado no cliente pelo arquivo confiável transferido do notebook. Para ver a impressão digital, use `openssl x509 -in .env.pilot/lan-<IPv4>.crt -noout -fingerprint -sha256`. O certificado é autoassinado e o navegador pode pedir confirmação ou exigir importação, dependendo do aparelho.
+
+Para atualizar o frontend LAN antes de reiniciar, execute `VITE_MONITOR_PROFILE=1 VITE_MONITOR_DIAGNOSTICS=1 VITE_MONITOR_INVENTORY_WRITE=1 VITE_MONITOR_REFRESH_SECONDS=5 npm --prefix frontend run build`. Para desativar o acesso pela LAN, remova o marcador `.env.pilot/lan-enabled` e reinicie o serviço de usuário `monitor-piloto-local.service`.
+
+Para escolher sua própria senha, execute `.venv/bin/python -m backend.pilot_web --set-password` na pasta do projeto. Digite e confirme uma senha de pelo menos oito caracteres. Reinicie o serviço de usuário para aplicar a troca.
+
+Abra **Tutorial** no menu do painel para consultar os diagramas de instalação, a recomendação de operação contínua e o teste de TCP 5173 em Windows, Linux e macOS.
+
+Em uma TV com acesso ao painel pela LAN, autentique-se e abra **Visão para TV**. A tela exibe a hora da última atualização, o resumo de dispositivos e os incidentes em aberto. Use **Voltar ao painel** para retomar a navegação operacional.
+
+## Perda de pacotes por equipamento
+
+A cada ciclo de disponibilidade de aproximadamente 60 s, o agente faz uma amostra adicional de cinco pings para cada equipamento local ativo que respondeu à sondagem principal. A coleta respeita a sub-rede e a validação de identidade do monitoramento. O intervalo aumenta se o ciclo exceder 60 s.
+
+Duas amostras parciais consecutivas, separadas por até 105 s, geram um aviso no Telegram com nome, IP, MAC, horário de Brasília, percentual e contagem da última amostra. Uma amostra com cinco respostas libera novo aviso. Ausência de respostas na amostra adicional não comprova perda parcial. A sondagem principal continua determinando queda e recuperação. O envio exige heartbeat recente e respeita o silêncio do equipamento.
+
+## Administrador e colaboradores
+
+Abra o painel HTTPS pela LAN e entre com seu usuário e sua senha. Todos os usuários podem clicar em **Alterar senha** e definir de 8 a 128 caracteres. Use **Sair** para encerrar a sessão. Uma troca de senha exige novo login.
+
+Em **Colaboradores**, o administrador pode criar contas, revogar ou restaurar acesso e resetar senhas. O reset coloca a senha temporária `12345678` e encerra as sessões anteriores. No próximo login, o colaborador precisa substituir essa senha antes de abrir o painel. Resetar a senha de um colaborador revogado preserva a revogação até o administrador restaurar o acesso. A tela de login e a gestão de contas ficam no endereço HTTPS da LAN. A escuta de desenvolvimento no loopback continua local.
+
+O menu **Faturamento** é exclusivo do administrador e mostra a situação inicial de cobrança e plano.

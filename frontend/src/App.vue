@@ -5,9 +5,54 @@ import AccountProfile from './AccountProfile.vue'
 import UrlDiagnostic from './UrlDiagnostic.vue'
 import { HIGH_LATENCY_MS, HIGH_JITTER_MS, pingWarnings, type DiagnosticReport, type ProbeResult } from './diagnostics.ts'
 import InternetOverview from './InternetOverview.vue'
+import NetworkTutorial from './NetworkTutorial.vue'
+import PilotAccounts from './PilotAccounts.vue'
+import PilotAccess from './PilotAccess.vue'
+import PilotBilling from './PilotBilling.vue'
 import { deviceLabel, filterDevices, loadNetwork, states, type Device, type DeviceStatus, type Incident } from './network.ts'
 
-const portsView = ref(false)
+const view = ref<'network' | 'ports' | 'tutorial' | 'tv' | 'accounts' | 'password' | 'billing'>('network')
+type PilotSession = { role: 'administrator' | 'collaborator' | null; must_change_password?: boolean }
+const localAccess = ref(false)
+const checkingAccess = ref(true)
+const pilotSession = ref<PilotSession | null>(null)
+const pilotAdmin = computed(() => pilotSession.value?.role === 'administrator')
+const requiresLogin = computed(() => localAccess.value && !pilotSession.value?.role)
+const mustChangePassword = computed(() => !!pilotSession.value?.must_change_password)
+const canOpenDashboard = computed(() => !checkingAccess.value && !requiresLogin.value && !mustChangePassword.value)
+const logoutError = ref('')
+const logoutBusy = ref(false)
+
+function reloadAccess() {
+  window.location.reload()
+}
+
+async function checkAccess() {
+  try {
+    const response = await fetch('/api/pilot-account')
+    if (response.ok && response.headers.get('Content-Type')?.includes('application/json')) {
+      localAccess.value = true
+      pilotSession.value = await response.json()
+    }
+  } finally {
+    checkingAccess.value = false
+  }
+}
+
+async function logout() {
+  if (logoutBusy.value) return
+  logoutBusy.value = true
+  logoutError.value = ''
+  try {
+    const response = await fetch('/api/pilot-logout', { method: 'POST' })
+    if (!response.ok) throw new Error()
+    reloadAccess()
+  } catch {
+    logoutError.value = 'Não foi possível sair. Tente novamente.'
+  } finally {
+    logoutBusy.value = false
+  }
+}
 const showArchived = ref(false)
 const devices = ref<Device[]>([])
 const incidents = ref<Incident[]>([])
@@ -124,9 +169,9 @@ function clearDiagnostic() {
   diagnosing.value = false
 }
 
-function navigate(ports: boolean) {
+function navigate(section: typeof view.value) {
   clearDiagnostic()
-  portsView.value = ports
+  view.value = section
 }
 
 function refreshView() {
@@ -208,7 +253,7 @@ async function openIncident(id: string) {
 }
 
 async function refresh() {
-  if (loading.value) return
+  if (loading.value || !canOpenDashboard.value) return
   request = new AbortController()
   const signal = request.signal
   loading.value = true
@@ -221,6 +266,7 @@ async function refresh() {
     incidents.value = nextIncidents
     updatedAt.value = new Date()
   } catch (cause) {
+    if (localAccess.value) void checkAccess().catch(() => {})
     error.value = signal.aborted
       ? 'A API demorou para responder. Tente atualizar novamente.'
       : cause instanceof Error && !(cause instanceof TypeError)
@@ -232,7 +278,7 @@ async function refresh() {
 }
 
 onMounted(() => {
-  void refresh()
+  void checkAccess().catch(() => {}).finally(() => refresh())
   refreshTimer = setInterval(() => void refresh(), refreshMilliseconds)
 })
 onUnmounted(() => {
@@ -244,19 +290,79 @@ onUnmounted(() => {
 
 <template>
   <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
-  <aside class="sidebar">
-    <a class="brand" href="#conteudo" @click="navigate(false)"><span class="brand-mark" aria-hidden="true">▥</span> Monitor de rede</a>
+  <aside v-if="canOpenDashboard && view !== 'tv'" class="sidebar">
+    <a class="brand" href="#conteudo" @click="navigate('network')"><span class="brand-mark" aria-hidden="true">▥</span> Monitor de rede</a>
     <nav aria-label="Seções do painel">
-      <a href="#conteudo" class="nav-link" @click="navigate(false)"><span aria-hidden="true">◫</span> Visão da rede</a>
-      <a href="#dispositivos" class="nav-link" @click="navigate(false)"><span aria-hidden="true">▣</span> Dispositivos</a>
-      <a href="#incidentes" class="nav-link" @click="navigate(false)"><span aria-hidden="true">◷</span> Incidentes</a>
-      <a v-if="diagnosticsEnabled" href="#conteudo" class="nav-link" :aria-current="portsView ? 'page' : undefined"
-         @click="navigate(true)"><span aria-hidden="true">⇄</span> Portas da rede</a>
+      <a href="#conteudo" class="nav-link" :aria-current="view === 'network' ? 'page' : undefined" @click="navigate('network')"><span aria-hidden="true">◫</span> Visão da rede</a>
+      <a href="#dispositivos" class="nav-link" @click="navigate('network')"><span aria-hidden="true">▣</span> Dispositivos</a>
+      <a href="#incidentes" class="nav-link" @click="navigate('network')"><span aria-hidden="true">◷</span> Incidentes</a>
+      <a v-if="diagnosticsEnabled" href="#conteudo" class="nav-link" :aria-current="view === 'ports' ? 'page' : undefined"
+         @click="navigate('ports')"><span aria-hidden="true">⇄</span> Portas da rede</a>
+      <a href="#conteudo" class="nav-link" :aria-current="view === 'tutorial' ? 'page' : undefined"
+         @click="navigate('tutorial')"><span aria-hidden="true">?</span> Tutorial</a>
+      <a href="#conteudo" class="nav-link" @click="navigate('tv')"><span aria-hidden="true">▰</span> Visão para TV</a>
+      <a v-if="pilotAdmin" href="#conteudo" class="nav-link" :aria-current="view === 'accounts' ? 'page' : undefined"
+         @click="navigate('accounts')"><span aria-hidden="true">♙</span> Colaboradores</a>
+      <a v-if="pilotAdmin" href="#conteudo" class="nav-link" :aria-current="view === 'billing' ? 'page' : undefined"
+         @click="navigate('billing')">Faturamento</a>
     </nav>
+    <div v-if="localAccess" class="account-actions">
+      <button class="button" type="button" @click="navigate('password')">Alterar senha</button>
+      <button class="button" type="button" :disabled="logoutBusy" @click="logout">Sair</button>
+      <p v-if="logoutError" role="alert">{{ logoutError }}</p>
+    </div>
     <div class="local-tag"><span aria-hidden="true"></span> Ambiente local</div>
   </aside>
 
-  <main v-if="portsView" id="conteudo"><PortDiagnostics /></main>
+  <main v-if="checkingAccess" id="conteudo" class="tv-view"><p role="status">Verificando a sessão…</p></main>
+  <main v-else-if="requiresLogin" id="conteudo" class="tv-view">
+    <PilotAccess mode="login" @done="reloadAccess" />
+  </main>
+  <main v-else-if="mustChangePassword" id="conteudo" class="tv-view">
+    <PilotAccess mode="password" forced @done="reloadAccess" />
+    <div class="access-exit">
+      <button class="button" type="button" :disabled="logoutBusy" @click="logout">Sair</button>
+      <p v-if="logoutError" role="alert">{{ logoutError }}</p>
+    </div>
+  </main>
+  <main v-else-if="view === 'password' && localAccess" id="conteudo">
+    <PilotAccess mode="password" @done="reloadAccess" @cancel="navigate('network')" />
+  </main>
+  <main v-else-if="view === 'tv'" id="conteudo" class="tv-view">
+    <header class="page-header">
+      <div>
+        <h1>Monitor de rede</h1>
+        <p>{{ updatedAt ? `Última atualização às ${timeFormat.format(updatedAt)}` : 'Aguardando dados da API' }}</p>
+      </div>
+      <div class="tv-actions">
+        <button class="button" type="button" @click="navigate('network')">Voltar ao painel</button>
+        <button v-if="localAccess" class="button" type="button" :disabled="logoutBusy" @click="logout">Sair</button>
+        <p v-if="logoutError" role="alert">{{ logoutError }}</p>
+      </div>
+    </header>
+    <p v-if="error" class="notice error" role="status">{{ error }}</p>
+    <section class="summary" aria-label="Resumo dos dispositivos">
+      <div v-for="card in cards" :key="card.key" class="metric">
+        <span class="metric-icon" :class="card.color" aria-hidden="true">{{ card.mark }}</span>
+        <span class="metric-label">{{ card.label }}</span>
+        <strong>{{ updatedAt ? counts[card.key] : '—' }}</strong>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="tv-incidents">
+      <header class="panel-heading"><h2 id="tv-incidents">Incidentes em aberto</h2></header>
+      <ul v-if="openIncidents.length" class="incident-list">
+        <li v-for="incident in openIncidents" :key="incident.incident_id" class="tv-incident">
+          <strong>{{ deviceNames.get(incident.device_id) || 'Dispositivo' }}</strong>
+          <span>Desde {{ formatDate(incident.opened_at) }}</span>
+        </li>
+      </ul>
+      <p v-else class="empty">{{ updatedAt ? 'Nenhum incidente aberto.' : 'Aguardando o histórico da API.' }}</p>
+    </section>
+  </main>
+  <main v-else-if="view === 'billing' && pilotAdmin" id="conteudo"><PilotBilling /></main>
+  <main v-else-if="view === 'accounts' && pilotAdmin" id="conteudo"><PilotAccounts /></main>
+  <main v-else-if="view === 'tutorial'" id="conteudo"><NetworkTutorial /></main>
+  <main v-else-if="view === 'ports'" id="conteudo"><PortDiagnostics /></main>
   <main v-else id="conteudo">
     <header class="page-header">
       <div>

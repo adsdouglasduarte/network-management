@@ -520,3 +520,19 @@ No piloto local, a descoberta roda na sub-rede da interface LAN detectada a cada
 O piloto detecta a interface Ethernet ou Wi-Fi e deriva a sub-rede no início. Em redes mais amplas que /24, usa o bloco /24 do IPv4 local. Use `MONITOR_LAN_INTERFACE` para escolher a interface diante de mais de uma LAN. O MAC confirmado aparece junto ao equipamento e mantém o vínculo com seu nome quando o IP muda.
 
 O teste interno de portas permite escolher TCP ou UDP. Em UDP, uma resposta confirma alcance, uma recusa é reportada separadamente e o silêncio é inconclusivo. O teste SNMP não envia credenciais. O PortChecker.io permanece disponível para TCP externo.
+
+A seção **Saúde da internet** permite configurar dois destinos públicos adicionais por local. O [guia do piloto](docs/OPERACAO-PILOTO.md#qualidade-e-serviços-adicionais) contém os limites, a regra de alerta e o teste simulado.
+
+O [guia do piloto](docs/OPERACAO-PILOTO.md#acesso-autenticado-pela-lan) descreve como acessar o painel pela rede local com HTTPS e credencial dedicada.
+
+O menu **Tutorial** do painel reúne diagramas de conexão, instruções de acesso pela LAN e teste da porta do painel.
+
+Use **Visão para TV** no menu para acompanhar os totais de dispositivos e os incidentes em aberto em uma tela grande.
+
+O Telegram do piloto também pode avisar sobre perda parcial persistente por equipamento. Consulte a regra e os tempos no [guia de operação](docs/OPERACAO-PILOTO.md#perda-de-pacotes-por-equipamento).
+
+O administrador do piloto pela LAN pode cadastrar colaboradores e redefinir senhas pelo menu **Colaboradores**. Veja o procedimento no [guia de operação](docs/OPERACAO-PILOTO.md#administrador-e-colaboradores).
+
+No painel HTTPS da LAN é possível **Sair** e **Alterar senha**. O administrador também pode revogar, restaurar e resetar acessos de colaboradores.
+
+No painel HTTPS da LAN, o administrador também pode abrir **Faturamento** para consultar a situação do piloto.

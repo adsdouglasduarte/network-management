@@ -5,6 +5,7 @@ from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from time import monotonic, perf_counter, sleep
 
+from .diagnostic_report import ping_report
 from .discovery import discover
 from .inventory import mark_conflict, probe_targets, record_discovery, verify_neighbor
 from .pilot_controls import device_controls
@@ -88,6 +89,11 @@ def monitor(
                 observation.update(result="error", error=str(error))
             else:
                 latency_ms = round((perf_counter() - probe_started) * 1000, 3) if success else None
+                icmp_replies = None
+                if success and tcp_port is None and network and (interface or pilot_interface):
+                    quality = ping_report(address, interface or pilot_interface, count=5)
+                    if quality["status"] == "success" and quality["sent"] == 5:
+                        icmp_replies = quality["received"]
                 evidence = verify_neighbor(address, interface, subnet, mac) if mac else "confirmed"
                 if evidence in ("conflict", "out_of_scope") or (success and evidence != "confirmed"):
                     if evidence == "conflict":
@@ -103,7 +109,7 @@ def monitor(
                         continue
                     status = save_observation(
                         connection, device_id, success, failure_threshold, recovery_threshold, latency_ms,
-                        transaction_started=True,
+                        transaction_started=True, icmp_replies=icmp_replies,
                     )
                 observation.update(result="success" if success else "failure", status=status)
             print(json.dumps(observation, ensure_ascii=False), flush=True)

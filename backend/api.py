@@ -56,6 +56,7 @@ class DeviceEvent(DeviceObservation):
 
 class DeviceSnapshot(DeviceObservation):
     latency_ms: float | None = Field(ge=0, allow_inf_nan=False, strict=True)
+    icmp_replies: int | None = Field(None, ge=1, le=5, strict=True)
 
 
 class SnapshotBatch(BaseModel):

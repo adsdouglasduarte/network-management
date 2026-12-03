@@ -127,3 +127,19 @@ No piloto, reconciliar novos IPv4 observados sem sobrescrever nomes existentes. 
 Aplicar a migração de identidade ao piloto. Vincular entradas antigas sem MAC à primeira evidência confirmada no IP atual. No DHCP, reconciliar por MAC confirmado e tratar a reutilização do IPv4 por outro MAC como conflito para o registro antigo até que ele reapareça. Limitar a descoberta automática a 256 endereços por execução.
 
 Adicionar Telnet e ADB à seleção padrão TCP. Incluir DNS, NTP, SNMP, SSDP e mDNS na seleção UDP. Registrar ausência de resposta UDP como inconclusiva e usar sondagem sem credenciais para SNMP.
+
+Os dois destinos padrão continuam determinando a conectividade geral. Destinos adicionais entram no relatório e na regra de qualidade por destino. A regra inicial usa 100 ms de média ou 10% de perda parcial em duas amostras consecutivas para reduzir notificações por picos isolados.
+
+Para o acesso pela LAN no piloto, usar uma escuta HTTPS no IPv4 local com credencial dedicada e controle de origem. O login multiusuário continua sendo um incremento separado.
+
+O tutorial do piloto usa diagramas integrados ao painel para cobrir as três topologias de instalação e as verificações de acesso em uma única sequência.
+
+A visão para TV prioriza a leitura à distância dos totais e dos incidentes. Os formulários operacionais ficam na visão principal.
+
+Para o alerta de perda por equipamento, o piloto usa uma amostra adicional de cinco pacotes e duas leituras parciais seguidas. A sondagem de disponibilidade permanece independente e uma leitura completa rearma o aviso.
+
+No piloto LAN, a conta local existente permanece administrativa. Cada colaborador recebe um usuário próprio e uma sessão vinculada ao papel técnico. A gestão de colaboradores fica disponível somente ao administrador.
+
+A política de senha do piloto aceita 8 a 128 caracteres. A senha de reset solicitada para colaboradores é temporária e permite somente a troca inicial e o encerramento da sessão.
+
+A área de faturamento começa com uma tela administrativa de consulta. Pagamentos, planos e regras comerciais dependem de definição posterior.

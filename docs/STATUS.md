@@ -209,3 +209,43 @@ Os tempos vigentes, as regras de alerta e os procedimentos de uso estão no [gui
 - Cobertura integral de redes maiores que /24 e validação do vínculo de identidade em ambientes com MAC aleatório ou compartilhado.
 - Medição individual de cada WAN e comparação do IPv4 WAN do roteador com a saída pública para analisar NAT a montante ou possíveis cenários de CGNAT.
 - Execução sob demanda no agente quando ele estiver em outra máquina que a API. O piloto atual co-localiza esses componentes.
+
+### Próximos incrementos solicitados para o piloto
+
+1. **Telegram**. Manter queda e recuperação por equipamento com seu nome no texto. Planejar alertas de latência e perda na saída observada, perda persistente em dispositivo monitorado e primeira descoberta com MAC confirmado e IPv4. Cada alerta deve apresentar a evidência medida e ser deduplicado. Correlacionar falha externa com heartbeat recente, gateway alcançável e múltiplos destinos. Registrar a indisponibilidade observada localmente quando faltar internet para transmitir. Para afirmar a queda de uma WAN específica, exigir evidência daquela WAN.
+2. **Tutorial**. Criar slides com diagramas para switch gerenciável e VLAN de gerenciamento, roteador com switch não gerenciável, e FortiGate ou MikroTik multi-WAN. Incluir operação contínua do agente, acesso autenticado e diagnóstico da porta local em Linux, Windows e macOS. O acesso autenticado pela LAN já foi validado em outro dispositivo.
+3. **Responsividade**. Validar navegação e formulários em celular e desktop e legibilidade do painel em TV.
+4. **Contas**. Definir administrador e colaborador por empresa, criação e redefinição de senha de colaboradores pelo administrador, e autorização do financeiro no servidor. Validar isolamento entre empresas.
+5. **Faturamento**. Reservar uma área genérica visível ao administrador. Definir cobrança, planos e regras de liberação em etapa comercial futura.
+
+### Primeiro incremento do Telegram em 02/12/2026
+
+- Queda, recuperação e descoberta têm ícones distintos e incluem nome, IP, MAC e horário de Brasília. O IP e o MAC vêm do inventário na preparação da mensagem. Identificadores ausentes são indicados no texto.
+- Novas descobertas entram na fila quando o MAC é confirmado. Uma redescoberta ou mudança de IP de um MAC conhecido não gera outro aviso. Equipamentos já cadastrados antes do incremento não geram aviso retroativo.
+- Latência, perda de pacotes e possível queda da internet continuam pendentes.
+
+### Aviso de retorno da internet
+
+O piloto agora monitora a saída a cada 30 s em processo próprio e gera um resumo no Telegram ao restabelecer a conexão após uma indisponibilidade confirmada. O teste na ONT confirmou a entrega ao retornar, com duração observada de 1 min 25 s.
+
+### Qualidade da internet e destinos adicionais
+
+O Telegram pode avisar sobre latência média alta e perda parcial persistente nos destinos públicos. O painel permite editar dois serviços adicionais por local. Limiar, supressão de repetição e conversão das amostras foram validados em simulação. O usuário confirmou a entrega real para Registro.br, com 20% de perda.
+
+O piloto passou a oferecer acesso HTTPS pela LAN com credencial local dedicada, mantendo o servidor de desenvolvimento em loopback. O usuário confirmou o acesso a partir de um segundo aparelho.
+
+### Tutorial no painel
+
+O menu **Tutorial** reúne três diagramas de instalação e instruções para operação contínua, acesso autenticado pela LAN e teste da porta. A validação visual em diferentes telas segue em andamento.
+
+A visão para TV está disponível e o painel recebeu ajustes de navegação e formulários para telas estreitas. Falta validar a interação em uma TV e em um celular reais.
+
+O alerta de perda parcial por equipamento foi implementado no piloto, com cinco pings adicionais e duas amostras consecutivas. A ficha da mensagem e as regras de deduplicação foram testadas com dados simulados. A entrega real ao Telegram ainda precisa ser confirmada.
+
+O piloto pela LAN ganhou o menu **Colaboradores**, acessível ao administrador. A criação, a redefinição de senha e a revogação da sessão anterior foram verificadas no PostgreSQL em transação revertida.
+
+O painel HTTPS da LAN agora tem login com sessão, botão **Sair**, troca de senha pelo próprio usuário e gestão de revogação e reset pelo administrador. A senha temporária exige troca antes do acesso às ferramentas.
+
+### Faturamento no piloto
+
+O administrador pode abrir o menu **Faturamento** pela LAN. A página indica cobrança por configurar e plano a definir. O servidor rejeita acesso de colaboradores. Métodos de pagamento, valores e regras comerciais serão definidos em etapa posterior.

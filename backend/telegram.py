@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import sleep
+from zoneinfo import ZoneInfo
 
 from .alerts import ALERT_MAX_AGE
 from .storage import connect_existing
@@ -200,10 +201,55 @@ def delivery_status(path: Path, agent_id: str) -> list[dict]:
         return [dict(row) for row in rows]
 
 
+def brasilia_time(observed: datetime) -> str:
+    local_time = observed.astimezone(ZoneInfo("America/Sao_Paulo"))
+    offset = local_time.strftime("%z")
+    return f"{local_time:%d/%m/%Y às %H:%M:%S} (Brasília, UTC{offset[:3]}:{offset[3:]})"
+
+
 def formatted_message(alert: dict) -> str:
-    title = "Equipamento sem resposta" if alert["kind"] == "outage" else "Equipamento respondeu novamente"
+    observed = datetime.fromisoformat(alert["observed_at"])
+    if alert["kind"] == "internet_quality":
+        lines = ["⚠️ Qualidade da internet degradada", f"Observação: {brasilia_time(observed)}"]
+        for target in alert["internet_quality"]:
+            name = " ".join(target["name"].split())
+            lines.append(
+                f"{name} ({target['ip']}) · Latência média {target['average_ms']:g} ms · "
+                f"Perda {target['loss_percent']:g}% ({target['received']}/{target['sent']} respostas)"
+            )
+        lines.append("Confira se os serviços apresentaram lentidão no mesmo horário.")
+        return "\n".join(lines)
+    if alert["kind"] == "internet_recovered":
+        started = datetime.fromisoformat(alert["internet_started_at"])
+        minutes, seconds = divmod(int((observed - started).total_seconds()), 60)
+        hours, minutes = divmod(minutes, 60)
+        return "\n".join((
+            "✅ Conexão com a internet restabelecida",
+            f"Início da falha observada: {brasilia_time(started)}",
+            f"Retorno observado: {brasilia_time(observed)}",
+            f"Tempo sem acesso observado: {hours:02d}h {minutes:02d}min {seconds:02d}s",
+            f"Gateway local: {alert.get('ip') or 'Não identificado'}",
+            "Durante a falha, o agente alcançou o gateway local, mas Google e Cloudflare ficaram sem resposta.",
+        ))
+    title = {
+        "outage": "❌ Equipamento sem resposta",
+        "recovery": "✅ Equipamento respondeu novamente",
+        "discovery": "🆕 Novo dispositivo na rede",
+        "device_loss": "⚠️ Perda persistente de pacotes no equipamento",
+    }[alert["kind"]]
     device = " ".join(alert["device"].split())[:128]
-    return f"{title}\n{device}\nObservação (UTC): {alert['observed_at']}"
+    lines = [
+        title,
+        f"Equipamento: {device}",
+        f"IP: {alert.get('ip') or 'Não identificado'}",
+        f"MAC: {alert.get('mac') or 'Não identificado'}",
+        f"Observação: {brasilia_time(observed)}",
+    ]
+    if alert["kind"] == "device_loss":
+        replies = alert["device_icmp_replies"]
+        lines.append(f"Perda na última amostra: {(5 - replies) * 20}% ({replies}/5 respostas ICMP)")
+        lines.append("Houve perda em duas leituras. Verifique a conexão do equipamento.")
+    return "\n".join(lines)
 
 
 def run_telegram(path: Path, agent_id: str, destination: TelegramDestination, once: bool) -> bool:

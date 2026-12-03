@@ -34,7 +34,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .brand-mark { display: grid; place-items: center; width: 35px; height: 35px; border-radius: 10px; color: #fff; background: #3565eb; font-size: 21px; }
 .sidebar nav { display: grid; gap: 5px; margin-top: 41px; }
 .nav-link { display: flex; gap: 11px; align-items: center; border-radius: 8px; padding: 10px 12px; color: #d4dcf1; text-decoration: none; font-weight: 600; }
-.nav-link:first-child { background: #253358; color: #fff; }
+.nav-link[aria-current=page] { background: #253358; color: #fff; }
 .nav-link:hover { background: #2d3e68; color: #fff; }
 .nav-link span { color: #9eb4ff; font-size: 19px; line-height: 1; }
 .local-tag { display: flex; align-items: center; gap: 8px; margin: auto 8px 0; color: #c3cde6; font-size: 13px; }
@@ -228,3 +228,31 @@ h2 { font-size: 21px; letter-spacing: -.025em; }
   pointer-events: none;
 }
 .profile-form .profile-color-value { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+
+.tv-view { max-width: none; margin: 0 auto; }
+.tv-view h1 { font-size: clamp(32px, 4.2vw, 76px); }
+.tv-view :is(.page-header p, .metric-label, .empty, .tv-incident) { font-size: clamp(16px, 1.6vw, 30px); }
+.tv-view h2 { font-size: clamp(23px, 2.4vw, 44px); }
+.tv-view .metric { padding: clamp(12px, 1.5vw, 28px); }
+.tv-view .metric strong { font-size: clamp(30px, 5vw, 92px); }
+.tv-incident { display: flex; flex-wrap: wrap; gap: .25em 1em; justify-content: space-between; padding: .7em 1em; overflow-wrap: anywhere; }
+
+@media (max-width: 690px) {
+  .nav-link { min-height: 44px; }
+  .refresh { flex-wrap: wrap; }
+  .diagnostic-body fieldset { min-width: 0; }
+  .diagnostic-body :is(input, select), .device-details input { max-width: 100%; }
+  .filters :is(input[type=search], select), .diagnostic-body :is(input, select) { font-size: 16px; }
+  .device-details .button { max-width: 100%; white-space: normal; text-align: start; }
+}
+@media (max-width: 360px) {
+  .metric { grid-template-columns: minmax(0, 1fr); }
+  .metric-icon { grid-row: auto; }
+  .device, .incident { padding-inline: 13px; }
+  .device-details { margin-inline: 13px; }
+}
+
+
+.account-actions, .tv-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.account-actions { margin-block: 1rem; }
+.access-exit { text-align: center; margin-top: 1rem; }

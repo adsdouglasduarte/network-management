@@ -41,9 +41,15 @@ def open_database(path: Path):
                     revision TEXT NOT NULL,
                     observed_at TEXT NOT NULL,
                     status TEXT NOT NULL,
-                    latency_ms REAL
+                    latency_ms REAL,
+                    icmp_replies INTEGER
                 )
             """)
+            if not any(row["name"] == "icmp_replies" for row in connection.execute("PRAGMA table_info(pending_snapshots)")):
+                connection.execute("BEGIN IMMEDIATE")
+                if not any(row["name"] == "icmp_replies" for row in connection.execute("PRAGMA table_info(pending_snapshots)")):
+                    connection.execute("ALTER TABLE pending_snapshots ADD COLUMN icmp_replies INTEGER")
+                connection.commit()
             yield connection
     finally:
         connection.close()
@@ -73,7 +79,7 @@ def save_observation(
     failure_threshold: int,
     recovery_threshold: int,
     latency_ms: float | None = None,
-    *, transaction_started: bool = False,
+    *, transaction_started: bool = False, icmp_replies: int | None = None,
 ) -> str:
     # Reserve the write transaction before reading the streak.
     if not transaction_started:
@@ -100,12 +106,12 @@ def save_observation(
         (status, streak, observed_at, device_id),
     )
     connection.execute("""
-        INSERT INTO pending_snapshots (device_id, revision, observed_at, status, latency_ms)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO pending_snapshots (device_id, revision, observed_at, status, latency_ms, icmp_replies)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT (device_id) DO UPDATE SET
             revision = excluded.revision, observed_at = excluded.observed_at,
-            status = excluded.status, latency_ms = excluded.latency_ms
-    """, (device_id, str(uuid4()), observed_at, status, latency_ms))
+            status = excluded.status, latency_ms = excluded.latency_ms, icmp_replies = excluded.icmp_replies
+    """, (device_id, str(uuid4()), observed_at, status, latency_ms, icmp_replies))
     return status
 
 
@@ -134,10 +140,14 @@ def pending_snapshot_count(connection: sqlite3.Connection) -> int:
 
 def pending_snapshots(connection: sqlite3.Connection) -> list[dict]:
     rows = connection.execute("""
-        SELECT device_id, revision, observed_at, status, latency_ms
+        SELECT device_id, revision, observed_at, status, latency_ms, icmp_replies
         FROM pending_snapshots ORDER BY observed_at, device_id LIMIT ?
     """, (EVENT_BATCH_SIZE,))
-    return [dict(row) for row in rows]
+    snapshots = [dict(row) for row in rows]
+    for snapshot in snapshots:
+        if snapshot["icmp_replies"] is None:
+            del snapshot["icmp_replies"]
+    return snapshots
 
 
 def acknowledge_snapshots(connection: sqlite3.Connection, revisions: list[tuple[str, str]]) -> None:

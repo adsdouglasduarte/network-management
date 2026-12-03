@@ -43,9 +43,9 @@ def run_probe(command: list[str], timeout: int):
                           env={**os.environ, "LC_ALL": "C"})
 
 
-def ping_report(address: str, interface: str) -> dict:
+def ping_report(address: str, interface: str, *, count: int = PING_COUNT) -> dict:
     try:
-        result = run_probe(["ping", "-4", "-n", "-I", interface, "-c", str(PING_COUNT),
+        result = run_probe(["ping", "-4", "-n", "-I", interface, "-c", str(count),
                             "-i", "0.2", "-W", "1", "--", address], 10)
     except (OSError, subprocess.SubprocessError):
         return {"status": "error"}

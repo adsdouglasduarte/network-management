@@ -126,7 +126,7 @@ def parse_public_ip_echo(raw):
     }
 
 
-def check_url(url, *, include_network=False, public_ip_echo=False):
+def parse_target(url):
     if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in url):
         raise ValueError("Informe uma URL sem espaços ou caracteres de controle.")
     try:
@@ -150,6 +150,11 @@ def check_url(url, *, include_network=False, public_ip_echo=False):
     if parts.query:
         target += "?" + quote(parts.query, safe="/?%:@!$&'()*+,;=-._~")
 
+    return parts.scheme, host, default_port, target, literal
+
+
+def check_url(url, *, include_network=False, public_ip_echo=False):
+    scheme, host, default_port, target, literal = parse_target(url)
     report = {"host": host, "connected_ipv4": None, "public_ipv4_addresses": [],
               "http_status": None, "steps": {}}
     steps = report["steps"]
@@ -176,11 +181,11 @@ def check_url(url, *, include_network=False, public_ip_echo=False):
     if include_network:
         with ThreadPoolExecutor(max_workers=1) as pool:
             network = pool.submit(public_route, str(addresses[0]))
-            check_service(report, addresses, host, default_port, parts.scheme, target, literal, public_ip_echo)
+            check_service(report, addresses, host, default_port, scheme, target, literal, public_ip_echo)
             report["network"] = network.result()
         report["findings"] = summarize(report)
     else:
-        check_service(report, addresses, host, default_port, parts.scheme, target, literal, public_ip_echo)
+        check_service(report, addresses, host, default_port, scheme, target, literal, public_ip_echo)
     return report
 
 
